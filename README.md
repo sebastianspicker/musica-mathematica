@@ -1,5 +1,7 @@
 # Musica Mathematica
 
+> **Archived research example.** This repository is no longer maintained and is provided "as is", without warranty or support. It addresses the research question of how the mathematics of music can be taught through interactive, browser-local experiments (24 lessons). **Alternatives:** [Chrome Music Lab](https://musiclab.chromeexperiments.com/), [music21](https://music21.org/). See [Alternatives](#alternatives).
+
 Explore the mathematics of music through 24 interactive lessons. Change a tempo,
 compare tuning systems, build a rhythm, or test how a model ensemble responds
 to delay. Make a prediction, change one factor, and compare what happens.
@@ -9,12 +11,11 @@ to delay. Make a prediction, change one factor, and compare what happens.
 <details>
 <summary>Status and limitations</summary>
 
-Musica Mathematica is an exploratory research project for investigating the
-mathematics of music through interactive lessons and bounded audio analysis.
-Developed independently alongside my main professional work. This alpha
-teaching tool is a work in progress, intended for exploration and
-adaptation; classroom effectiveness has not been established. Review the
-scientific basis and test any changes before using it in teaching.
+**Project status: archived research example.** Musica Mathematica addresses the research
+question of how the mathematics of music can be taught through interactive, browser-local
+experiments (24 lessons). It is no longer maintained and is provided "as is". Review the
+scientific basis and test any changes before reuse. Responsibility for adapting it lies
+with you; classroom effectiveness has not been established.
 
 **Disclaimer.** Mathematical model outputs and uncalibrated audio
 observations are not student assessments or measures of performer quality.
@@ -29,7 +30,7 @@ examples in every lesson and optional microphone or audio-file analysis in
 three lessons. It runs in your browser, without an account or backend. Your
 learning record stays in that browser unless you export it.
 
-This is an alpha teaching tool. Its results describe mathematical models and
+This is a teaching tool. Its results describe mathematical models and
 uncalibrated audio observations; they do not grade musical performance.
 
 [Run locally](#run-locally) · [Screenshot tour](#screenshot-tour) ·
@@ -191,6 +192,15 @@ change.
 - [Performance checks](docs/PERFORMANCE.md): workloads and benchmark commands.
 - [Security policy](SECURITY.md): data handling and vulnerability reporting.
 - [Changelog](CHANGELOG.md): user-visible changes.
+
+## Alternatives
+
+These projects are maintained and cover similar ground.
+
+| Project | What it is | Type | Link |
+| --- | --- | --- | --- |
+| Chrome Music Lab | Browser music experiments by Google | free web | <https://musiclab.chromeexperiments.com/> |
+| music21 | Python toolkit for computational musicology | open source | <https://music21.org/> |
 
 ## License
 

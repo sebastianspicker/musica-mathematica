@@ -2,6 +2,10 @@
 
 User-visible changes are listed here by release.
 
+## 2026-12-07
+
+- Archived. The repository is no longer maintained; see ARCHIVE.md.
+
 ## [0.1.0-alpha.1] - Unreleased
 
 ### Added
