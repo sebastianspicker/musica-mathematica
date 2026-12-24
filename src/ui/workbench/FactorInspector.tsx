@@ -1,212 +1,187 @@
-import { useId, useState, type ChangeEvent, type ReactElement } from "react";
-import type {
-  FactorDefinition,
-  FactorValue,
-  InputMode,
-  LessonDefinition,
-  NumberFactor,
-} from "../../curriculum/contracts";
+import { useId, useState, type KeyboardEvent, type ReactElement } from "react";
+import type { FactorDefinition, FactorValue, InputMode, LessonDefinition, NumberFactor, SelectFactor, ToggleFactor } from "../../curriculum/contracts";
+import { factorDecimals, formatNumber } from "../format";
 
 export type FactorInspectorProps = Readonly<{
   lesson: LessonDefinition;
   values: Readonly<Record<string, FactorValue>>;
+  /** The recorded run these settings are compared with, if there is one. */
+  baseline?: Readonly<{ id: string; factors: Readonly<Record<string, FactorValue>> }>;
   inputMode: InputMode;
+  /** Shown under the source, where a microphone or a file is chosen. */
+  audioInput: ReactElement | null;
   onFactorChange: (factorId: string, value: FactorValue) => void;
   onInputModeChange: (mode: InputMode) => void;
-  disabled?: boolean;
-  compact?: boolean;
 }>;
 
-const inputModeLabels = new Map<InputMode, string>([
-  ["synthetic", "Synthetic signal"],
-  ["microphone", "Microphone segment"],
-  ["file", "Audio file segment"],
-]);
+const inputModeLabels: Readonly<Record<InputMode, string>> = { synthetic: "Model", microphone: "Microphone", file: "Audio file" };
+/** With more settings than this, the ones the task does not name move into a disclosure. */
+const visibleFactors = 3;
 
-export function FactorInspector({
-  lesson,
-  values,
-  inputMode,
-  onFactorChange,
-  onInputModeChange,
-  disabled = false,
-  compact = false,
-}: FactorInspectorProps): ReactElement {
+export function FactorInspector({ lesson, values, baseline, inputMode, audioInput, onFactorChange, onInputModeChange }: FactorInspectorProps): ReactElement {
   const instanceId = useId();
-  const [otherFactorsOpen, setOtherFactorsOpen] = useState(false);
-  const valuesById = new Map(Object.entries(values));
+  const [othersOpen, setOthersOpen] = useState(false);
+  const suggested = lesson.factors.filter((factor) => factor.id === lesson.suggestedChange.factorId);
+  const others = lesson.factors.filter((factor) => factor.id !== lesson.suggestedChange.factorId);
+  const control = (factor: FactorDefinition, main: boolean): ReactElement => {
+    const value = values[factor.id] ?? factor.defaultValue;
+    const before = baseline?.factors[factor.id];
+    const note = before === undefined ? null : before === value ? "same" : "changed";
+    return <FactorControl baselineId={baseline?.id} factor={factor} id={`${instanceId}-${factor.id}`} key={factor.id} main={main} note={note} onChange={(next) => { onFactorChange(factor.id, next); }} value={value} />;
+  };
 
   return (
-    <aside className="mm-factor-inspector" aria-labelledby={`${instanceId}-heading`}>
-      <div className="mm-factor-inspector__heading">
-        <div>
-          <span>Factor inspector</span>
-          <h2 id={`${instanceId}-heading`}>Model factors</h2>
+    <div className="mm-factor-inspector">
+      {lesson.inputModes.length > 1 ? (
+        <div className="mm-factor">
+          <label htmlFor={`${instanceId}-source`}>Source</label>
+          <select id={`${instanceId}-source`} value={inputMode} onChange={(event) => { onInputModeChange(event.currentTarget.value as InputMode); }}>
+            {lesson.inputModes.map((mode) => <option key={mode} value={mode}>{inputModeLabels[mode]}</option>)}
+          </select>
         </div>
-        <strong className={disabled ? "mm-factor-inspector__lock" : undefined}>
-          {disabled ? "Locked" : "Editable"}
-        </strong>
-      </div>
-
-      {disabled ? <p className="mm-factor-inspector__guidance">Make a prediction to unlock the factors.</p> : null}
-      {!compact || lesson.inputModes.length > 1 ? <InputSourceControl
-        disabled={disabled}
-        inputMode={inputMode}
-        inputModes={lesson.inputModes}
-        inputId={`${instanceId}-input-mode`}
-        onInputModeChange={onInputModeChange}
-      /> : null}
-      <FactorControls
-        disabled={disabled}
-        factors={compact ? lesson.factors.slice(0, 1) : lesson.factors}
-        instanceId={instanceId}
-        onFactorChange={onFactorChange}
-        valuesById={valuesById}
-      />
-      {compact && lesson.factors.length > 1 ? <details className="mm-other-factors" open={otherFactorsOpen} onToggle={(event) => { setOtherFactorsOpen(event.currentTarget.open); }} onInvalidCapture={() => { setOtherFactorsOpen(true); }}><summary>Adjust other factors</summary><FactorControls disabled={disabled} factors={lesson.factors.slice(1)} instanceId={instanceId} onFactorChange={onFactorChange} valuesById={valuesById} /></details> : null}
-    </aside>
+      ) : null}
+      {audioInput}
+      <fieldset>
+        <legend className="sr-only">Settings</legend>
+        {suggested.map((factor) => control(factor, true))}
+        {lesson.factors.length <= visibleFactors ? others.map((factor) => control(factor, false)) : (
+          <details onInvalidCapture={() => { setOthersOpen(true); }} onToggle={(event) => { setOthersOpen(event.currentTarget.open); }} open={othersOpen}>
+            <summary>Other settings ({others.length})</summary>
+            {others.map((factor) => control(factor, false))}
+          </details>
+        )}
+      </fieldset>
+    </div>
   );
 }
 
-function InputSourceControl({ disabled, inputId, inputMode, inputModes, onInputModeChange }: Readonly<{
-  disabled: boolean;
-  inputId: string;
-  inputMode: InputMode;
-  inputModes: readonly InputMode[];
-  onInputModeChange: (mode: InputMode) => void;
-}>): ReactElement {
-  if (inputModes.length === 1) return <p className="mm-model-source">Synthetic factors directly control the published deterministic model.</p>;
-  return <fieldset className="mm-factor-inspector__source" disabled={disabled}>
-    <legend>Input source</legend>
-    <label htmlFor={inputId}>Analysis source</label>
-    <select id={inputId} value={inputMode} onChange={(event) => {
-      onInputModeChange(event.currentTarget.value as InputMode);
-    }}>
-      {inputModes.map((mode) => <option key={mode} value={mode}>{inputModeLabels.get(mode)}</option>)}
-    </select>
-    <p>{inputMode === "synthetic"
-      ? "Synthetic factors directly control the published deterministic model."
-      : "Recorded sound is analyzed locally and remains uncalibrated. Factor values describe the learner-declared condition unless the lesson identifies an analysis setting."}</p>
-  </fieldset>;
-}
-
-function FactorControls({ disabled, factors, instanceId, onFactorChange, valuesById }: Readonly<{
-  disabled: boolean;
-  factors: readonly FactorDefinition[];
-  instanceId: string;
-  onFactorChange: (factorId: string, value: FactorValue) => void;
-  valuesById: ReadonlyMap<string, FactorValue>;
-}>): ReactElement {
-  return <fieldset className="mm-factor-inspector__factors" disabled={disabled}>
-    <legend>Experimental factors</legend>
-    {factors.map((factor) => <FactorControl
-      factor={factor}
-      helpId={`${instanceId}-${factor.id}-help`}
-      inputId={`${instanceId}-${factor.id}`}
-      key={factor.id}
-      onChange={onFactorChange}
-      value={valuesById.get(factor.id) ?? factor.defaultValue}
-    />)}
-  </fieldset>;
-}
-
-type FactorControlProps = Readonly<{
-  factor: FactorDefinition;
-  value: FactorValue;
-  inputId: string;
-  helpId: string;
-  onChange: (factorId: string, value: FactorValue) => void;
+type ControlProps<Factor extends FactorDefinition, Value extends FactorValue> = Readonly<{
+  factor: Factor;
+  id: string;
+  value: Value;
+  onChange: (value: FactorValue) => void;
 }>;
 
-function FactorControl({
-  factor,
-  value,
-  inputId,
-  helpId,
-  onChange,
-}: FactorControlProps): ReactElement {
+function FactorControl({ factor, id, main, note, baselineId, value, onChange }: ControlProps<FactorDefinition, FactorValue> & Readonly<{ main: boolean; note: "changed" | "same" | null; baselineId: string | undefined }>): ReactElement {
+  const className = `mm-factor${main ? " mm-factor--main" : ""}${note === "changed" ? " mm-factor--changed" : ""}`;
+  const state = note === "changed" ? <span className="mm-factor__state mm-changed">changed from {baselineId}</span> : null;
   if (factor.kind === "toggle") {
     return (
-      <div className="mm-factor-control mm-factor-control--toggle">
-        <label htmlFor={inputId}>
-          <input
-            aria-describedby={helpId}
-            checked={typeof value === "boolean" ? value : factor.defaultValue}
-            id={inputId}
-            onChange={(event) => {
-              onChange(factor.id, event.currentTarget.checked);
-            }}
-            type="checkbox"
-          />
-          <span>{factor.label}</span>
-        </label>
-        <p id={helpId}>{factor.help}</p>
+      <div className={className}>
+        <ToggleControl factor={factor} id={id} onChange={onChange} value={value === true} />
+        {state}
+        <p id={`${id}-help`}>{factor.help}</p>
       </div>
     );
   }
-
-  if (factor.kind === "select") {
-    return (
-      <div className="mm-factor-control">
-        <label htmlFor={inputId}>{factor.label}</label>
-        <select
-          aria-describedby={helpId}
-          id={inputId}
-          onChange={(event) => {
-            onChange(factor.id, event.currentTarget.value);
-          }}
-          value={typeof value === "string" ? value : factor.defaultValue}
-        >
-          {factor.options.map((option) => (
-            <option key={option.value} value={option.value}>{option.label}</option>
-          ))}
-        </select>
-        <p id={helpId}>{factor.help}</p>
-      </div>
-    );
-  }
-
-  return <NumberFactorControl factor={factor} value={typeof value === "number" ? value : factor.defaultValue} inputId={inputId} helpId={helpId} onChange={onChange} />;
+  return (
+    <div className={className}>
+      <label htmlFor={id}>{factor.label}</label>
+      {state}
+      {factor.kind === "select"
+        ? <SelectControl factor={factor} id={id} onChange={onChange} value={typeof value === "string" ? value : factor.defaultValue} />
+        : <NumberControl factor={factor} id={id} onChange={onChange} value={typeof value === "number" ? value : factor.defaultValue} />}
+    </div>
+  );
 }
 
-function NumberFactorControl({ factor, value, inputId, helpId, onChange }: Readonly<{
-  factor: NumberFactor; value: number; inputId: string; helpId: string;
-  onChange: (factorId: string, value: FactorValue) => void;
-}>): ReactElement {
-  const [state, setState] = useState({ source: value, draft: String(value), invalid: false });
-  if (state.source !== value) setState({ source: value, draft: String(value), invalid: false });
-  const errorId = `${inputId}-error`;
-  function handleNumberChange(event: ChangeEvent<HTMLInputElement>): void {
-    const input = event.currentTarget;
-    const next = validNumberFactorValue(input.valueAsNumber, factor);
-    const invalid = input.value.trim() === "" || !input.validity.valid || next === null;
-    setState({ source: invalid ? value : input.valueAsNumber, draft: input.value, invalid });
-    if (!invalid && next !== null) onChange(factor.id, next);
+function ToggleControl({ factor, id, value, onChange }: ControlProps<ToggleFactor, boolean>): ReactElement {
+  return <label className="mm-check" htmlFor={id}><input aria-describedby={`${id}-help`} checked={value} id={id} onChange={(event) => { onChange(event.currentTarget.checked); }} type="checkbox" />{factor.label}</label>;
+}
+
+function SelectControl({ factor, id, value, onChange }: ControlProps<SelectFactor, string>): ReactElement {
+  return (
+    <>
+      <select aria-describedby={`${id}-help`} id={id} onChange={(event) => { onChange(event.currentTarget.value); }} value={value}>
+        {factor.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+      <p id={`${id}-help`}>{factor.help}</p>
+    </>
+  );
+}
+
+/** A text field, because browsers write number fields in their own language and some refuse a decimal comma. */
+function NumberControl({ factor, id, value, onChange }: ControlProps<NumberFactor, number>): ReactElement {
+  const [draft, setDraft] = useState<Readonly<{ text: string; from: number }> | null>(null);
+  // Typing is not interrupted; the problem shows once the field was left, and stays until the number is right.
+  const [left, setLeft] = useState(false);
+  // A draft stands for the value it was typed over; when that value changes elsewhere, the draft is out of date.
+  const typed = draft?.from === value ? draft.text : null;
+  const text = typed ?? value.toFixed(factorDecimals(value, factor.step));
+  const invalid = typed !== null && parseFactorNumber(typed, factor) === null;
+  const refused = invalid && left;
+  const unit = factor.unit ?? "";
+  const range = `${formatNumber(factor.min)} to ${formatNumber(factor.max)}${unit ? ` ${unit}` : ""}`;
+  const problem = `Enter a number from ${range} in steps of ${factor.step}.`;
+
+  function type(next: string): void {
+    const parsed = parseFactorNumber(next, factor);
+    setDraft({ text: next, from: parsed ?? value });
+    if (parsed !== null) setLeft(false);
+    if (parsed !== null && parsed !== value) onChange(parsed);
   }
+
   function step(direction: -1 | 1): void {
     const next = stepNumberFactorValue(value, factor, direction);
-    setState({ source: next, draft: String(next), invalid: false });
-    onChange(factor.id, next);
+    setDraft(null);
+    setLeft(false);
+    if (next !== value) onChange(next);
   }
-  return <div className="mm-factor-control">
-    <label htmlFor={inputId}>{factor.label}</label>
-    <div className="mm-factor-control__number mm-number-stepper">
-      <button type="button" aria-label={`Decrease ${factor.label}`} disabled={state.invalid || value <= factor.min} onClick={() => { step(-1); }}>−</button>
-      <input aria-describedby={`${helpId}${state.invalid ? ` ${errorId}` : ""}`} aria-invalid={state.invalid || undefined} id={inputId} max={factor.max} min={factor.min} onChange={handleNumberChange} step={factor.step} type="number" required value={state.draft} />
-      <button type="button" aria-label={`Increase ${factor.label}`} disabled={state.invalid || value >= factor.max} onClick={() => { step(1); }}>+</button>
-      {factor.unit ? <span aria-hidden="true">{factor.unit}</span> : null}
-    </div>
-    <p id={helpId}>Range: {factor.min}–{factor.max}{factor.unit ? ` ${factor.unit}` : ""}. Step: {factor.step}. <span className="mm-factor-help">{factor.help}</span></p>
-    {state.invalid ? <p className="mm-factor-error" id={errorId} role="alert">Enter a number from {factor.min} to {factor.max} in steps of {factor.step} before recording.</p> : null}
-  </div>;
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    step(event.key === "ArrowUp" ? 1 : -1);
+  }
+
+  return (
+    <>
+      <div className="mm-stepper">
+        <button aria-disabled={value <= factor.min} aria-label={`Decrease ${factor.label}`} onClick={() => { step(-1); }} type="button">−</button>
+        <input
+          aria-describedby={`${id}-help`}
+          aria-invalid={invalid || undefined}
+          aria-valuemax={factor.max}
+          aria-valuemin={factor.min}
+          aria-valuenow={value}
+          aria-valuetext={invalid ? text : `${text} ${unit}`.trim()}
+          autoComplete="off"
+          id={id}
+          inputMode={factor.min < 0 ? "text" : "decimal"}
+          onBlur={() => { setLeft(true); }}
+          onChange={(event) => { type(event.currentTarget.value); }}
+          onInvalid={() => { setLeft(true); }}
+          onKeyDown={onKeyDown}
+          // Keeps the browser from submitting a run while the text is not a number in the range.
+          ref={(element) => { element?.setCustomValidity(invalid ? problem : ""); }}
+          role="spinbutton"
+          size={5}
+          type="text"
+          value={text}
+        />
+        <button aria-disabled={value >= factor.max} aria-label={`Increase ${factor.label}`} onClick={() => { step(1); }} type="button">+</button>
+        {unit ? <span aria-hidden="true" className="mm-stepper__unit">{unit}</span> : null}
+      </div>
+      {/* The problem takes the place of the help, so that the button being pressed does not move away. */}
+      {refused ? null : <p id={`${id}-help`}>{factor.help} {range}, in steps of {factor.step}.</p>}
+      <div role="alert">{refused ? <p className="mm-factor__error" id={`${id}-help`}>{problem}</p> : null}</div>
+    </>
+  );
+}
+
+/** Reads what was typed; a comma counts as a decimal point. Null when it is not one of the values the setting can take. */
+export function parseFactorNumber(text: string, factor: NumberFactor): number | null {
+  const typed = text.trim().replace("−", "-");
+  // The page itself writes 30,000 where values are that large; there a comma before three digits groups them.
+  const grouped = factor.max >= 10_000 && /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(typed);
+  const plain = grouped ? typed.replaceAll(",", "") : typed.replace(",", ".");
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(plain)) return null;
+  const value = Number(plain);
+  if (value < factor.min || value > factor.max) return null;
+  const steps = (value - factor.min) / factor.step;
+  return Math.abs(steps - Math.round(steps)) < 1e-6 ? value : null;
 }
 
 export function stepNumberFactorValue(value: number, factor: NumberFactor, direction: -1 | 1): number {
   return Math.min(factor.max, Math.max(factor.min, Number((value + direction * factor.step).toPrecision(12))));
-}
-
-export function validNumberFactorValue(value: number, factor: FactorDefinition): number | null {
-  if (factor.kind !== "number") return null;
-  if (!Number.isFinite(value) || value < factor.min || value > factor.max) return null;
-  return value;
 }

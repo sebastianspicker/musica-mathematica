@@ -1,3 +1,5 @@
+import type { LessonPresentation } from "./presentation";
+
 /**
  * Curriculum definitions deliberately describe learning content and its
  * evaluator boundary only. Routes and persisted portfolio records belong to
@@ -79,6 +81,8 @@ export type EvaluationProvenance = Readonly<{
   frameSize?: number;
   hopSize?: number;
   droppedFrames?: number;
+  /** Random id of one capture or decoded file range; it says nothing about the audio or its file. */
+  segmentId?: string;
 }>;
 
 export type EvaluationOutput = Readonly<{
@@ -107,6 +111,12 @@ export type LessonDefinition = Readonly<{
   experimentPrompt: string;
   interpretationPrompt: string;
   transferPrompt: string;
+  /** A task away from the screen; it must differ from the transfer prompt. */
+  performPrompt: string;
+  /** The one-factor change the experiment prompt suggests. Its control comes first, and it must move an observable. */
+  suggestedChange: Readonly<{ factorId: string; value: FactorValue }>;
+  /** The readings that answer the lesson's question, shown large. */
+  keyObservableIds: readonly string[];
   factors: readonly FactorDefinition[];
   claimIds: readonly string[];
   sourceIds: readonly string[];
@@ -145,9 +155,14 @@ export type LessonEvaluatorMap<Lessons extends ThreeLessons> = Readonly<{
   [LessonId in Lessons[number]["id"]]: LessonEvaluator;
 }>;
 
+export type LessonPresentationMap<Lessons extends ThreeLessons> = Readonly<{
+  [LessonId in Lessons[number]["id"]]: LessonPresentation;
+}>;
+
 export type DefinedDomain<Lessons extends ThreeLessons = ThreeLessons> = Readonly<{
   definition: DomainDefinition<Lessons>;
   evaluators: LessonEvaluatorMap<Lessons>;
+  presentations?: LessonPresentationMap<Lessons>;
 }>;
 
 export function defaultFactorsFor(lesson: LessonDefinition): Record<string, FactorValue> {
@@ -193,14 +208,15 @@ export function seedForTrial(lesson: LessonDefinition, factors: Readonly<Record<
 
 export function isEvaluationOutput(value: unknown): value is EvaluationOutput {
   if (!isRecord(value)
-    || typeof value.headline !== "string"
+    || !isFiniteText(value.headline)
     || !isFiniteText(value.result)
     || !Array.isArray(value.observables)
     || !Array.isArray(value.trace)
     || !isTraceAxes(value.traceAxes)
     || !isVisualKind(value.visualKind)
-    || typeof value.annotation !== "string") return false;
+    || !isFiniteText(value.annotation)) return false;
   return value.observables.every(isObservableRecord)
+    && new Set(value.observables.map(({ id }) => id)).size === value.observables.length
     && value.trace.every(isTracePoint)
     && isProvenance(value.provenance);
 }
@@ -264,7 +280,8 @@ function isProvenance(value: unknown): value is EvaluationProvenance {
     && optionalFiniteNumber(value.sampleRateHz)
     && optionalFiniteNumber(value.frameSize)
     && optionalFiniteNumber(value.hopSize)
-    && optionalFiniteNumber(value.droppedFrames);
+    && optionalFiniteNumber(value.droppedFrames)
+    && (value.segmentId === undefined || typeof value.segmentId === "string");
 }
 
 function optionalFiniteNumber(value: unknown): boolean {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { euclideanRhythm, rankMeterCandidates } from "./model";
+import { euclideanRhythm, rankMeterCandidates, rhythmSpectrum } from "./model";
 
 describe("rankMeterCandidates", () => {
   it("never offers one step per beat", () => {
@@ -16,5 +16,14 @@ describe("rankMeterCandidates", () => {
     for (const steps of [5, 7]) {
       expect(rankMeterCandidates(euclideanRhythm(3, steps))).toEqual([]);
     }
+  });
+});
+
+describe("rhythmSpectrum", () => {
+  it("puts all energy of three equal gaps in twelve steps at bin 3 and its multiples", () => {
+    const magnitudes = rhythmSpectrum(euclideanRhythm(3, 12)).map((entry) => entry.magnitude);
+    expect(magnitudes[3]).toBeCloseTo(3, 9);
+    expect(magnitudes[6]).toBeCloseTo(3, 9);
+    for (const bin of [1, 2, 4, 5]) expect(magnitudes[bin]).toBeCloseTo(0, 9);
   });
 });

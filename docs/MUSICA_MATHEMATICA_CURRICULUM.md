@@ -47,9 +47,9 @@ Every lesson follows the same eight stages.
 
 | Stage | What the student does |
 | --- | --- |
-| Orient | Read the question, equation, factors, and evidence labels. Identify the model's assumptions. |
-| Predict | Write what should change and why, before viewing results. |
-| Experiment | Record trials with one changed factor. |
+| Orient | Read the question and the aim. |
+| Predict | Read the equation and the starting settings, then write what should change and why, before viewing results. |
+| Experiment | Record trials with one changed factor. Watch, and in most lessons hear, what it does. |
 | Compare | Examine the inputs and observations from the two latest runs. |
 | Explain | Connect the difference to a definition or mechanism. |
 | Perform | Try or discuss the idea through playing, singing, tapping, listening, or score study. |
@@ -77,26 +77,26 @@ return, then change accent or articulation without changing the onset lattice.
 | Lesson | Level | Mathematical work | Musical inquiry and boundary |
 | --- | --- | --- | --- |
 | Lock-In and Order | Foundation | Explore natural-frequency spread, coupling, and the Kuramoto order parameter `r = \|N^-1 sum exp(i theta_j)\|`. | Interpret phase concentration as a model property, never as ensemble quality. |
-| Delay, Jitter, and Topology | Model | Compare delayed coupling graphs, square-root degree normalization, deterministic pseudo-jitter, and terminal phase statistics. | Distinguish a configured model stressor from an observation of a rehearsal or network route. |
-| External Pulse or Peer Adaptation | Critique | Compare peer coupling with separate sinusoidal forcing and inspect configured peer share. | Choose a musical criterion before discussing click or peer-led strategies; no strategy is declared universally better. |
+| Delay, Jitter, and Topology | Model | Compare delayed coupling graphs, square-root degree normalization, repeatable delay variation, and phase statistics averaged over seconds 4 to 8. | Distinguish a configured model stressor from an observation of a rehearsal or network route. |
+| External Pulse or Peer Adaptation | Critique | Compare peer coupling with separate sinusoidal forcing and inspect the peers' share of the possible pull. | Choose a musical criterion before discussing click or peer-led strategies; no strategy is declared universally better. |
 
 Older Ensemble Coupling Lab records use seven scenario identifiers, which map
 to these three lessons when copied into a version 2 portfolio. Migrated trials
 retain a separate legacy protocol identifier. See the
 [scientific basis](SCIENTIFIC_BASIS.md#ensemble-model) for the implemented
-simulation equation and its heuristic multipliers.
+simulation equation and its heuristic.
 
 Suggested performance task: choose musical criteria, then rehearse a short
-passage with two cueing approaches and compare what you hear. The simulator's
-latency bands cannot tell you whether a real network is suitable for rehearsal.
+passage with two cueing approaches and compare what you hear. The simulator
+cannot tell you whether a real network is suitable for rehearsal.
 
-## Domain 3: Rhythm & Meter
+## Domain 3: Rhythm & Metre
 
 | Lesson | Level | Mathematical work | Musical inquiry and boundary |
 | --- | --- | --- | --- |
 | Cycles and Euclidean Rhythm | Foundation | Distribute binary onsets over a cycle and rotate the result; distinguish density, interval pattern, and origin. | Treat downbeat and accent as musical choices not fixed by cyclic equivalence. |
-| Autocorrelation, Spectrum, and Meter | Model | Calculate circular autocorrelation, a discrete spectrum, and ranked equal-subdivision alignment. | A periodicity or high score is not a listener's definitive metre. |
-| Recorded-Onset Hypotheses | Critique | Use positive spectral flux, peak selection, and ranked tempo and meter candidates. | Compare alternatives with listening, tapping, and score evidence; input-derived events remain hypotheses. |
+| Autocorrelation, Spectrum, and Metre | Model | Calculate circular autocorrelation, a discrete spectrum, and chance-corrected scores for equal divisions of the cycle. | A periodicity or high score is not a listener's definitive metre. |
+| Recorded-Onset Hypotheses | Critique | Use positive spectral flux, peak selection, and ranked tempo and metre candidates. | Compare alternatives with listening, tapping, and score evidence; input-derived events remain hypotheses. |
 
 [Jacoby et al. (2024)](https://www.nature.com/articles/s41562-023-01800-9)
 found shared preferences for integer-ratio rhythms alongside variation linked
@@ -110,7 +110,7 @@ and metre. The different accounts give students reasons to compare models.
 | Lesson | Level | Mathematical work | Musical inquiry and boundary |
 | --- | --- | --- | --- |
 | Ratios, Logs, and Cents | Foundation | Convert frequency ratios with `c = 1200 log2(f2/f1)` and recover target frequencies from a reference. | Exact arithmetic does not define preferred intonation or tuning practice. |
-| Temperaments and Commas | Model | Approximate a ratio in an `m`-EDO lattice; calculate nearest step, signed cents error, and idealized beating. | Smaller numerical error for one ratio does not establish the best temperament for repertoire. |
+| Temperaments and Commas | Model | Approximate a ratio in an `m`-EDO lattice; calculate nearest step, signed cents error, and the beating of the first shared partials. | Smaller numerical error for one ratio does not establish the best temperament for repertoire. |
 | Timbre Changes Consonance | Critique | Construct harmonic partial spectra and compare transparent coincidence and roughness proxies. | Discuss timbre-dependent experience without scoring consonance or universalizing preference. |
 
 [Marjieh et al. (2024)](https://www.nature.com/articles/s41467-024-45812-z)
@@ -148,7 +148,7 @@ contradicts. Keep the audio itself outside the portfolio.
 | Lesson | Level | Mathematical work | Musical inquiry and boundary |
 | --- | --- | --- | --- |
 | Seeded Chance | Foundation | Generate a reproducible Bernoulli sequence; compare declared and finite observed proportions. | One finite realization neither proves nor refutes its generating probability. |
-| Markov Memory | Model | Read and apply a two-state transition matrix; generate a seeded chain; compare empirical and stationary proportions. | A first-order state model omits longer memory, hierarchy, intention, and listening history. |
+| Markov Memory | Model | Read and apply a two-state transition matrix; generate a seeded chain; compare observed and stationary proportions and run lengths. | A first-order state model omits longer memory, hierarchy, intention, and listening history. |
 | Entropy, Surprisal, and Form | Critique | Calculate binary entropy and event information `-log2 p`; compare theory with a finite sequence. | Statistical uncertainty and rarity are not aesthetic value, formal function, or listener surprise. |
 
 Suggested composition task: create two seeded realizations from the same model,
@@ -158,9 +158,9 @@ then identify formal features that the transition probabilities fail to encode.
 
 | Lesson | Level | Mathematical work | Musical inquiry and boundary |
 | --- | --- | --- | --- |
-| Provenance and Uncertainty | Foundation | Summarize a deterministic sample with mean, median, sample standard deviation, type-7 quartiles, IQR, and an approximate 95% mean interval. | Every number must retain source, unit, method, sample count, and calibration status. |
-| Recovering Parameters | Model | Estimate BPM from the median inter-onset interval and calculate signed recovery error for synthetic known-truth fixtures. | Subdivision, missing events, timing change, and onset errors can make a plausible estimate wrong. |
-| Compare Without Grading | Critique | Pair event sets; calculate signed differences, median, quartiles, and IQR. | Describe earlier/later and spread without defining a target, quality score, grade, or better/worse verdict. |
+| Provenance and Uncertainty | Foundation | Calculate the mean of a reproducible sample and a 95% interval for it with Student's t; relate the width of the interval to the sample count. | Every number must retain source, unit, method, sample count, and calibration status. |
+| Recovering Parameters | Model | Estimate BPM from the median inter-onset interval and calculate signed recovery error for made-up onsets whose tempo is known. | Subdivision, missing events, timing change, and onset errors can make a plausible estimate wrong. |
+| Compare Without Grading | Critique | Pair event sets; calculate signed differences, their median, and the middle half. | Describe earlier/later and spread without defining a target, quality score, grade, or better/worse verdict. |
 
 Use this domain to revisit results from the other seven: is a number a known
 input, a model result, an observation, or an estimate of something you cannot
@@ -180,8 +180,8 @@ methods. Audio features can help students compare what they hear, but the
 labels are neither grades nor definitive transcriptions.
 
 Recorded-Onset Hypotheses can save audio-derived A/B comparisons. Students
-change the onset threshold or candidate family, run a fresh analysis, and
-hold the source and frame settings constant. In Chord Hypotheses and
+change the onset threshold or candidate family and
+keep the same recording and frame settings. In Chord Hypotheses and
 Time-Varying Timbre, recorded audio provides additional observations. Their
 portfolio comparisons use synthetic input because the model's factors do not
 control the incoming sound.
@@ -219,8 +219,10 @@ evidence each result provides. Afterwards, ask students for one conclusion the
 model supports, one it does not, and a next step involving observation or
 performance.
 
-Presentation mode supports projection. Learners can export their portfolios as
-JSON, but the app has no course authoring, accounts, rosters, LMS exchange,
+Presentation mode fits one stage to a projector screen and leaves out what belongs
+to one learner. Learners can export their portfolios as
+JSON, import them on another computer, and print the record of a finished lesson.
+The app has no course authoring, accounts, rosters, LMS exchange,
 remote monitoring, automatic scoring, or gradebook integration. Assessment
 remains the instructor's responsibility.
 

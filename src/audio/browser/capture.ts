@@ -13,13 +13,17 @@ type BrowserNavigator = Readonly<{
   mediaDevices?: Partial<MediaDevicesLike>;
 }>;
 
-export type MicrophoneEndReason = "deadline" | "stopped" | "disconnected";
+/** "finished" is the learner ending the capture early to keep it; "stopped" throws it away. */
+export type MicrophoneEndReason = "deadline" | "finished" | "disconnected" | "stopped";
 
 export type MicrophoneSession = Readonly<{
   stream: MediaStream;
   settings: SafeMediaSettings;
   calibration: "uncalibrated";
   ended: Promise<MicrophoneEndReason>;
+  /** Ends the capture and keeps what was recorded so far. */
+  end(reason: "finished" | "disconnected"): void;
+  /** Ends the capture and discards it. */
   stop(): void;
 }>;
 
@@ -55,23 +59,25 @@ export function sanitizeMediaTrackSettings(settings: MediaTrackSettings): SafeMe
 }
 
 export async function startMicrophoneSession(request: MicrophoneRequest): Promise<MicrophoneSession> {
-  assertCaptureRequest(request);
+  assertMicrophoneAvailable(request);
   const stream = await availableMediaDevices(request).getUserMedia(microphoneConstraints());
   const audioTrack = requireAudioTrack(stream);
   return createMicrophoneSession(stream, audioTrack, request);
 }
 
-function assertCaptureRequest(request: MicrophoneRequest): void {
+/** Checks what can be known before asking for permission, so nothing is set up in vain. */
+export function assertMicrophoneAvailable(request: MicrophoneRequest): void {
   if (!request.userInitiated) throw new AudioInputError("user-gesture-required", "Microphone capture must start from a user gesture.");
-  if (!(request.secureContext ?? globalThis.isSecureContext)) throw new AudioInputError("insecure-context", "Microphone capture requires a secure browser context.");
+  if (!(request.secureContext ?? globalThis.isSecureContext)) throw new AudioInputError("insecure-context", "The microphone works only on a secure page (https). Use a file instead.");
   validateMicrophoneDuration(request.durationSeconds);
+  availableMediaDevices(request);
 }
 
 function availableMediaDevices(request: MicrophoneRequest): MediaDevicesLike {
   const browser = globalThis as { navigator?: BrowserNavigator };
   const mediaDevices = request.mediaDevices ?? browser.navigator?.mediaDevices;
   if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
-    throw new AudioInputError("insecure-context", "Microphone capture is not available in this browser context.");
+    throw new AudioInputError("insecure-context", "This browser does not offer a microphone here. Use a file instead.");
   }
   return mediaDevices as MediaDevicesLike;
 }
@@ -84,7 +90,7 @@ function requireAudioTrack(stream: MediaStream): MediaStreamTrack {
   const audioTrack = stream.getAudioTracks().at(0);
   if (!audioTrack) {
     stopTracks(stream);
-    throw new AudioInputError("decode-failed", "The selected media stream did not contain an audio track.");
+    throw new AudioInputError("decode-failed", "The microphone delivered no sound track.");
   }
   return audioTrack;
 }
@@ -123,6 +129,7 @@ function createMicrophoneSession(stream: MediaStream, audioTrack: MediaStreamTra
     settings: sanitizeMediaTrackSettings(audioTrack.getSettings()),
     calibration: "uncalibrated" as const,
     ended,
+    end: finish,
     stop,
   });
 }

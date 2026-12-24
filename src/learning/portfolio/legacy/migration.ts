@@ -11,7 +11,6 @@ import {
   type LessonAttemptV2,
   type TrialSnapshotV2,
 } from "../schema";
-import { createPortfolio } from "../aggregate";
 import { sanitizePortfolio } from "../validate";
 import { type LessonAttemptV1 } from "./schema";
 import { isLessonAttemptV1 } from "./validate";
@@ -25,10 +24,10 @@ export function migrateLessonAttemptV1(
   attempt: LessonAttemptV1,
   curriculum: CurriculumLessonReader,
   now: string,
-): LearningPortfolioV2 {
+): LearningPortfolioV2 | undefined {
   const lessonId = migratedLessonId(attempt.lessonId);
-  const lesson = curriculum.lessonById(migratedDomainId, lessonId);
-  if (!lesson) return createPortfolio(curriculum);
+  const lesson = lessonId && curriculum.lessonById(migratedDomainId, lessonId);
+  if (!lessonId || !lesson) return undefined;
 
   const trials = attempt.runs
     .map((run, index) => migrateRun(run, lessonId, lesson.protocol.id, now, index))
@@ -41,24 +40,28 @@ export function migrateLessonAttemptV1(
   }, curriculum);
 }
 
+export type LegacyMigration = Readonly<{ portfolio: LearningPortfolioV2; droppedRuns: number }>;
+
 export function migrateLegacyJson(
   raw: string,
   curriculum: CurriculumLessonReader,
   now: string,
-): LearningPortfolioV2 | undefined {
+): LegacyMigration | undefined {
   try {
     const parsed: unknown = JSON.parse(raw);
-    return isLessonAttemptV1(parsed)
-      ? migrateLessonAttemptV1(parsed, curriculum, now)
-      : undefined;
+    if (!isLessonAttemptV1(parsed)) return undefined;
+    const portfolio = migrateLessonAttemptV1(parsed, curriculum, now);
+    const keptRuns = Object.values(portfolio?.attempts ?? {}).flatMap((attempt) => attempt.trials).length;
+    return portfolio && { portfolio, droppedRuns: parsed.runs.length - keptRuns };
   } catch {
     return undefined;
   }
 }
 
-function migratedLessonId(legacyLessonId: string): MigratedEnsembleLessonId {
-  return legacyLessonMapping[legacyLessonId as keyof typeof legacyLessonMapping]
-    ?? "lock-in-and-order";
+function migratedLessonId(legacyLessonId: string): MigratedEnsembleLessonId | undefined {
+  return Object.hasOwn(legacyLessonMapping, legacyLessonId)
+    ? legacyLessonMapping[legacyLessonId as keyof typeof legacyLessonMapping]
+    : undefined;
 }
 
 function migrateRun(
@@ -68,6 +71,8 @@ function migrateRun(
   now: string,
   index: number,
 ): TrialSnapshotV2 {
+  const factors = legacyFactorsForLesson(run.config, lessonId);
+  const clickTrackReplaced = run.config.topology === "click-track" && factors.topology !== undefined;
   return {
     id: run.id || `Legacy run ${index + 1}`,
     labId: migratedDomainId,
@@ -75,13 +80,14 @@ function migrateRun(
     protocolId: `${protocolId}.legacy-v1`,
     deterministic: true,
     recordedAt: now,
-    factors: legacyFactorsForLesson(run.config, lessonId),
+    // The original settings stay with the run, because the lesson's own factors cannot express all of them.
+    factors: { ...factors, ...Object.fromEntries(Object.entries(run.config).map(([id, value]) => [`v1.${id}`, value])) },
     observables: legacyMetrics(run.metrics),
     trace: [],
     provenance: {
       source: "model",
       calibration: "uncalibrated",
-      method: `Migrated from ${legacyPortfolioStorageKey}; legacy fixed-duration ensemble trial; factors projected to ${protocolId}`,
+      method: `Migrated from ${legacyPortfolioStorageKey}; legacy fixed-duration ensemble trial; factors projected to ${protocolId}${clickTrackReplaced ? "; click track shown as all-to-all" : ""}`,
     },
     ...(run.note ? { note: run.note } : {}),
   };

@@ -9,7 +9,7 @@ import {
   type ObservableRecord,
   type TracePoint,
 } from "../../curriculum/contracts";
-import { isLessonStage, lessonStages, minimumComparisonTrials } from "../stages";
+import { isLessonStage, lessonStages, minimumComparisonTrials, type LessonStage } from "../stages";
 import {
   attemptKey,
   maximumExtensionFactorCodePoints,
@@ -24,6 +24,9 @@ import {
   type LessonAttemptV2,
   type TrialSnapshotV2,
 } from "./schema";
+
+const maximumTimeCharacters = 40;
+const maximumSegmentIdCharacters = 64;
 
 export function normalizePortfolio(
   value: unknown,
@@ -106,10 +109,25 @@ export function isTrialSnapshotV2(
   return normalized !== undefined && sameJson(value, normalized);
 }
 
+/** Thins each series on its own, so series sampled together keep the same positions. */
 export function capTrace(
   trace: readonly TracePoint[],
   maximumPoints = maximumTracePointsPerTrial,
 ): TracePoint[] {
+  if (trace.length <= maximumPoints) return trace.map((point) => ({ ...point }));
+  const bySeries = new Map<string, TracePoint[]>();
+  for (const point of trace) {
+    const series = bySeries.get(point.series);
+    if (series) series.push(point);
+    else bySeries.set(point.series, [point]);
+  }
+  const share = Math.floor(maximumPoints / bySeries.size);
+  return share > 0
+    ? [...bySeries.values()].flatMap((series) => thin(series, share))
+    : thin(trace, maximumPoints);
+}
+
+function thin(trace: readonly TracePoint[], maximumPoints: number): TracePoint[] {
   if (maximumPoints === 0) return [];
   if (trace.length <= maximumPoints) return trace.map((point) => ({ ...point }));
   if (maximumPoints === 1) return [{ ...trace[0]! }];
@@ -125,19 +143,17 @@ function normalizeAttempt(
   if (!isRecord(value) || value.version !== 2
     || typeof value.lessonId !== "string"
     || !isKnownLesson(value.labId, value.lessonId, curriculum)
-    || !isLessonStage(value.stage) || !Array.isArray(value.trials)
-    || typeof value.updatedAt !== "string" || !iso(value.updatedAt)) return undefined;
+    || !isLessonStage(value.stage) || !Array.isArray(value.trials)) return undefined;
+  const updatedAt = canonicalTime(value.updatedAt);
+  if (updatedAt === undefined) return undefined;
 
-  const trials = value.trials.flatMap((trial, index) => {
+  // Stored order is recording order; the times come from a computer clock that can be wrong.
+  const trials = value.trials.flatMap((trial) => {
     const normalized = normalizeTrial(trial, curriculum);
-    if (!normalized || normalized.labId !== value.labId || normalized.lessonId !== value.lessonId) {
-      return [];
-    }
-    return [{ trial: normalized, index }];
-  }).sort((left, right) =>
-    Date.parse(left.trial.recordedAt) - Date.parse(right.trial.recordedAt)
-      || left.index - right.index,
-  ).slice(-maximumTrialsPerLesson).map(({ trial }) => trial);
+    return normalized && normalized.labId === value.labId && normalized.lessonId === value.lessonId
+      ? [normalized]
+      : [];
+  }).slice(-maximumTrialsPerLesson);
 
   const attempt: LessonAttemptV2 = {
     version: 2,
@@ -149,9 +165,9 @@ function normalizeAttempt(
     ...optionalResponse("performanceReflection", value.performanceReflection),
     ...optionalResponse("transferResponse", value.transferResponse),
     trials,
-    updatedAt: value.updatedAt.trim(),
+    updatedAt,
   };
-  return hasStageContent(attempt) ? attempt : undefined;
+  return { ...attempt, stage: supportedStage(attempt) };
 }
 
 function normalizeTrial(
@@ -162,11 +178,11 @@ function normalizeTrial(
     || typeof value.lessonId !== "string"
     || !isKnownLesson(value.labId, value.lessonId, curriculum)
     || !text(value.protocolId) || typeof value.deterministic !== "boolean"
-    || typeof value.recordedAt !== "string" || !iso(value.recordedAt)
     || !isRecord(value.factors) || !Array.isArray(value.observables)
     || !Array.isArray(value.trace) || !isRecord(value.provenance)) return undefined;
   const lesson = curriculum.lessonById(value.labId, value.lessonId);
-  if (!lesson) return undefined;
+  const recordedAt = canonicalTime(value.recordedAt);
+  if (!lesson || recordedAt === undefined) return undefined;
   const canonicalProtocol = value.protocolId === lesson.protocol.id
     || value.protocolId === `${lesson.protocol.id}.legacy-v1`;
   if (value.protocolId !== value.protocolId.trim()
@@ -193,7 +209,7 @@ function normalizeTrial(
     protocolId: value.protocolId,
     deterministic: value.deterministic,
     ...optionalTrimmedCappedText("seed", value.seed),
-    recordedAt: value.recordedAt.trim(),
+    recordedAt,
     factors,
     observables,
     trace,
@@ -286,6 +302,7 @@ function normalizeProvenance(
     ...optionalFiniteNumber("frameSize", value.frameSize),
     ...optionalFiniteNumber("hopSize", value.hopSize),
     ...optionalFiniteNumber("droppedFrames", value.droppedFrames),
+    ...(text(value.segmentId) && value.segmentId.length <= maximumSegmentIdCharacters ? { segmentId: value.segmentId } : {}),
   };
 }
 
@@ -310,6 +327,12 @@ function hasStageContent(attempt: LessonAttemptV2): boolean {
     && (index < lessonStages.indexOf("perform") || text(attempt.explanation))
     && (index < lessonStages.indexOf("transfer") || text(attempt.performanceReflection))
     && (index < lessonStages.indexOf("debrief") || text(attempt.transferResponse));
+}
+
+/** The furthest stage, up to the stored one, that has the content it needs; the texts and runs all stay. */
+function supportedStage(attempt: LessonAttemptV2): LessonStage {
+  return lessonStages.slice(0, lessonStages.indexOf(attempt.stage) + 1)
+    .filter((stage) => hasStageContent({ ...attempt, stage })).at(-1) ?? "orient";
 }
 
 function optionalResponse<Key extends string>(key: Key, value: unknown): Partial<Record<Key, string>> {
@@ -345,6 +368,7 @@ function optionalFiniteNumber<Key extends string>(
 function boundedText(value: string, maximum: number, allowEmpty = false): string | undefined {
   const trimmed = value.trim();
   if (!allowEmpty && trimmed.length === 0) return undefined;
+  if (trimmed.length <= maximum) return trimmed;
   // trimEnd after the cut keeps normalisation idempotent when the cut lands on whitespace.
   return Array.from(trimmed).slice(0, maximum).join("").trimEnd();
 }
@@ -392,22 +416,25 @@ function text(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function iso(value: string): boolean {
-  return Number.isFinite(Date.parse(value));
+/** One form for every stored time: other browsers may read other date texts differently. */
+function canonicalTime(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > maximumTimeCharacters) return undefined;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
 }
 
+/** Equal as JSON, whatever the property order; an undefined property counts as absent. */
 export function sameJson(left: unknown, right: unknown): boolean {
-  try {
-    return JSON.stringify(canonicalValue(left)) === JSON.stringify(canonicalValue(right));
-  } catch {
-    return false;
+  if (left === right) return true;
+  if (Array.isArray(left)) {
+    return Array.isArray(right) && left.length === right.length
+      && left.every((item, index) => sameJson(item, right[index]));
   }
-}
-
-function canonicalValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalValue);
-  if (!isRecord(value)) return value;
-  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalValue(value[key])]));
+  if (!isRecord(left) || !isRecord(right)) return false;
+  const present = (value: Record<string, unknown>) => Object.keys(value).filter((key) => value[key] !== undefined);
+  const keys = present(left);
+  return keys.length === present(right).length
+    && keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

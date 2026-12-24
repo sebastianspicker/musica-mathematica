@@ -14,86 +14,112 @@ import {
   surprisal,
 } from "./model";
 
-function seededBinarySequence(probability: number, length: number, seed: number): number[] {
-  const random = createSeededRandom(seed);
-  return Array.from({ length }, () => random() < probability ? 1 : 0);
-}
+type Factors = Readonly<Record<string, FactorValue>>;
+/** One event of a sequence: 1 is A, 0 is B. */
+export type BinaryEvent = 0 | 1;
 
-function seededBinaryInputs(factors: Readonly<Record<string, FactorValue>>) {
+/** Playback and the printed sequence stop after this many events. */
+export const shownEvents = 32;
+
+const countA = (sequence: readonly BinaryEvent[]): number => sequence.filter((event) => event === 1).length;
+
+const sequenceTrace = (sequence: readonly BinaryEvent[]) => sequence.map((event, index) => ({ x: index + 1, y: event, series: "Events" }));
+
+/** Independent draws, each A with the chosen probability. */
+export function chanceSequence(factors: Factors) {
   const probability = readNumber(factors, "probability");
   const length = Math.round(readNumber(factors, "length"));
-  const seed = Math.round(readNumber(factors, "seed"));
-  return { probability, length, seed };
+  const random = createSeededRandom(Math.round(readNumber(factors, "seed")));
+  const sequence = Array.from({ length }, (): BinaryEvent => (random() < probability ? 1 : 0));
+  const aCount = countA(sequence);
+  return { probability, sequence, aCount, observed: aCount / length };
 }
 
-function seededEventTrace(sequence: readonly number[]) {
-  return sequence.map((value, index) => ({ x: index, y: value, series: "Seeded events" }));
-}
-
-export function evaluateSeededChance(factors: Readonly<Record<string, FactorValue>>): EvaluationOutput {
-  const { probability, length, seed } = seededBinaryInputs(factors);
-  const sequence = seededBinarySequence(probability, length, seed);
-  const eventCount = sequence.reduce<number>((sum, value) => sum + value, 0);
-  const observed = eventCount / length;
+export function evaluateSeededChance(factors: Factors): EvaluationOutput {
+  const { probability, sequence, aCount, observed } = chanceSequence(factors);
+  const letters = sequence.slice(0, shownEvents).map((event) => (event === 1 ? "A" : "B")).join("");
   return result({
-    headline: "Seeded finite realization",
-    result: `${eventCount} A events of ${length}`,
+    headline: "Share of A in one sequence",
+    result: `${aCount} of ${sequence.length} events are A`,
     observables: [
-      observable({ id: "expected", label: "Declared probability", value: probability, unit: null, claimId: "math.identity", precision: 3 }),
-      observable({ id: "observed", label: "Observed finite proportion", value: observed, unit: null, claimId: "model.deterministic", precision: 3 }),
-      observable({ id: "difference", label: "Observed − declared", value: observed - probability, unit: null, claimId: "model.deterministic", precision: 3 }),
+      observable({ id: "observed", label: "Observed share of A", value: observed, unit: null, precision: 3 }),
+      observable({ id: "aCount", label: "Number of A", value: aCount, unit: null, precision: 0 }),
+      // Rounded to its printed digits, so a tiny negative difference does not print as −0.000.
+      observable({ id: "difference", label: "Observed share minus probability", value: Number((observed - probability).toFixed(3)) || 0, unit: null, precision: 3 }),
+      observable({ id: "sequence", label: "Sequence", value: sequence.length > shownEvents ? `${letters}…` : letters, unit: null }),
     ],
-    trace: seededEventTrace(sequence),
+    trace: sequenceTrace(sequence),
     visualKind: "distribution",
-    annotation: `Seed ${seed} reproduces this realization; a different finite realization need not equal the declared probability.`,
-    traceAxes: axes("Event index", "events", "Event state", null),
+    annotation: `Each event is drawn on its own, without memory. The printed sequence and the playback stop after ${shownEvents} events; the share counts all of them.`,
+    traceAxes: axes("Event", null, "1 = A, 0 = B", null),
     provenance: SYNTHETIC_PROVENANCE,
   });
 }
 
-export function evaluateMarkov(factors: Readonly<Record<string, FactorValue>>): EvaluationOutput {
+/** A chain that starts in A and repeats its last event with the chosen probability. */
+export function markovSequence(factors: Factors) {
   const stay = readNumber(factors, "stayProbability");
   const length = Math.round(readNumber(factors, "length"));
-  const seed = Math.round(readNumber(factors, "seed"));
+  // Rows are the current event, columns the next one, both in the order A, B.
   const matrix = [[stay, 1 - stay], [1 - stay, stay]];
-  const sequence = generateMarkovSequence(matrix, 0, length, createSeededRandom(seed));
-  const stationary = stationaryDistribution(matrix);
-  let transitions = 0;
-  for (let index = 1; index < sequence.length; index += 1) if (sequence[index] !== sequence[index - 1]) transitions += 1;
+  const sequence = generateMarkovSequence(matrix, 0, length, createSeededRandom(Math.round(readNumber(factors, "seed"))))
+    .map((state): BinaryEvent => (state === 0 ? 1 : 0));
+  const runs = runLengths(sequence);
+  return {
+    matrix,
+    sequence,
+    transitions: runs.length - 1,
+    longestRun: Math.max(...runs),
+    meanRun: length / runs.length,
+    observedA: countA(sequence) / length,
+    longRunShare: stationaryDistribution(matrix)[0],
+  };
+}
+
+function runLengths(sequence: readonly BinaryEvent[]): number[] {
+  const starts = sequence.flatMap((event, index) => (index === 0 || event !== sequence[index - 1] ? [index] : []));
+  return starts.map((start, index) => (starts.at(index + 1) ?? sequence.length) - start);
+}
+
+export function evaluateMarkov(factors: Factors): EvaluationOutput {
+  const { sequence, transitions, longestRun, meanRun, observedA, longRunShare } = markovSequence(factors);
   return result({
-    headline: "Seeded Markov realization",
-    result: `${transitions} state changes in ${length} events`,
+    headline: "Runs in one sequence",
+    result: `${transitions} ${transitions === 1 ? "change" : "changes"} in ${sequence.length} events`,
     observables: [
-      observable({ id: "transitions", label: "State changes", value: transitions, unit: null, claimId: "model.deterministic", precision: 0 }),
-      observable({ id: "stationaryA", label: "Stationary probability A", value: stationary[0], unit: null, claimId: "math.identity", precision: 3 }),
-      observable({ id: "stationaryB", label: "Stationary probability B", value: stationary[1], unit: null, claimId: "math.identity", precision: 3 }),
+      observable({ id: "transitions", label: "Changes between A and B", value: transitions, unit: null, precision: 0 }),
+      observable({ id: "longestRun", label: "Longest run", value: longestRun, unit: "events", precision: 0 }),
+      observable({ id: "meanRun", label: "Average run", value: meanRun, unit: "events", precision: 2 }),
+      observable({ id: "observedA", label: "Observed share of A", value: observedA, unit: null, precision: 3 }),
+      observable({ id: "longRunShare", label: "Share of A in the long run", value: longRunShare, unit: null, claimId: "math.identity", precision: 3 }),
     ],
-    trace: sequence.map((value, index) => ({ x: index, y: value, series: "Markov state" })),
+    trace: sequenceTrace(sequence),
     visualKind: "distribution",
-    annotation: "First-order state memory creates local dependence but does not plan long-range musical form. A symmetric chain is stationary at 50/50 for every stay probability.",
-    traceAxes: axes("Event index", "events", "Markov state", null),
+    annotation: "The sequence always starts in A. A and B are treated alike, so their long-run shares are equal for every setting.",
+    traceAxes: axes("Event", null, "1 = A, 0 = B", null),
     provenance: SYNTHETIC_PROVENANCE,
   });
 }
 
-export function evaluateInformation(factors: Readonly<Record<string, FactorValue>>): EvaluationOutput {
-  const { probability, length, seed } = seededBinaryInputs(factors);
-  const distribution = [probability, 1 - probability];
-  const information = entropy(distribution);
-  const rareProbability = Math.min(...distribution);
-  const sequence = seededBinarySequence(probability, length, seed);
+/** Entropy of two events with probabilities p and 1 − p, in bits. */
+export const binaryEntropy = (probability: number): number => entropy([probability, 1 - probability]);
+
+export function evaluateInformation(factors: Factors): EvaluationOutput {
+  const { probability, sequence, observed } = chanceSequence(factors);
+  const information = binaryEntropy(probability);
   return result({
-    headline: "Information quantities",
-    result: `H = ${information.toFixed(3)} bits/event`,
+    headline: "Entropy of the chosen probabilities",
+    result: `${information.toFixed(3)} bits per event`,
     observables: [
-      observable({ id: "entropy", label: "Binary entropy", value: information, unit: "bits/event", claimId: "math.identity", precision: 3 }),
-      observable({ id: "rareSurprisal", label: "Rarer-event surprisal", value: surprisal(rareProbability), unit: "bits", claimId: "math.identity", precision: 3 }),
-      observable({ id: "sampleLength", label: "Finite realization", value: length, unit: "events", claimId: "model.deterministic", precision: 0 }),
+      observable({ id: "entropy", label: "Entropy", value: information, unit: "bits per event", claimId: "math.identity", precision: 3 }),
+      observable({ id: "observedA", label: "Observed share of A", value: observed, unit: null, precision: 3 }),
+      observable({ id: "empiricalEntropy", label: "Entropy of the observed shares", value: binaryEntropy(observed), unit: "bits per event", precision: 3 }),
+      observable({ id: "rareSurprisal", label: "Surprisal of the less likely event", value: surprisal(Math.min(probability, 1 - probability)), unit: "bits", claimId: "math.identity", precision: 3 }),
     ],
-    trace: seededEventTrace(sequence),
+    trace: sequenceTrace(sequence),
     visualKind: "distribution",
-    annotation: "Entropy depends on the declared event alphabet and probabilities; it is not creativity, interest, or quality.",
-    traceAxes: axes("Event index", "events", "Event state", null),
+    annotation: "Only the shares of A and B count here, not their order, so a strict pattern and a random sequence can have the same entropy.",
+    traceAxes: axes("Event", null, "1 = A, 0 = B", null),
     provenance: SYNTHETIC_PROVENANCE,
   });
 }

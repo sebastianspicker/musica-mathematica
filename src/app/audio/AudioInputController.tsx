@@ -7,76 +7,107 @@ import {
   type ReactElement,
 } from "react";
 import { AUDIO_ANALYSIS_LIMITS, type SafeMediaSettings } from "../../audio/analysis/contracts";
-import { audioAnalysisSettings, type FactorValue, type InputMode, type LessonDefinition, type EvaluationOutput } from "../../curriculum/contracts";
+import type { EvaluationOutput, FactorValue, InputMode, LessonDefinition } from "../../curriculum/contracts";
 import {
   analyzeFileSelection,
+  readFileLength,
   startMicrophoneAnalysis,
   type AnalysisRequestGate,
 } from "./audioInputAnalysis";
-import { FileControls, FrameSizeControl, MicrophoneControls } from "../../ui/audio/AudioInputControls";
+import { localAudioToEvaluation, type LocalAudio } from "./mapAudioEvaluation";
+import { FileControls, FrameSizeControl, MicrophoneControls, selectionLimits, type AudioPhase } from "../../ui/audio/AudioInputControls";
 
 export type AudioInputControllerProps = Readonly<{
   mode: InputMode;
   lesson: LessonDefinition;
   factors: Readonly<Record<string, FactorValue>>;
   onAnalysis: (evaluation: EvaluationOutput | null) => void;
+  /** True from the start of a capture or analysis until it ends, also when it is cancelled. */
+  onBusyChange?: (busy: boolean) => void;
+  /** Called before the microphone opens, so the lesson's own sound can stop. */
+  onCaptureStart?: () => void;
 }>;
 
-export function AudioInputController({ mode, lesson, factors, onAnalysis }: AudioInputControllerProps): ReactElement | null {
+const nothingAnalysed = "Nothing analysed yet.";
+
+export function AudioInputController({ mode, lesson, factors, onAnalysis, onBusyChange, onCaptureStart }: AudioInputControllerProps): ReactElement | null {
   const cleanupRef = useRef<(() => void) | null>(null);
   const requestVersionRef = useRef(0);
   const fileRef = useRef<File | null>(null);
+  const finishCaptureRef = useRef<(() => void) | null>(null);
   const [durationSeconds, setDurationSeconds] = useState(8);
+  const [fileSeconds, setFileSeconds] = useState<number | null>(null);
   const [selectionStart, setSelectionStart] = useState(0);
-  const [selectionDuration, setSelectionDuration] = useState(10);
+  const [selectionDuration, setSelectionDuration] = useState(defaultSelectionSeconds);
   const [frameSize, setFrameSize] = useState<2048 | 4096>(2048);
-  const [status, setStatus] = useState("No bounded segment has been analyzed.");
-  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState(nothingAnalysed);
+  const [phase, setPhase] = useState<AudioPhase>("idle");
+  const [audio, setAudio] = useState<LocalAudio | null>(null);
   const [settings, setSettings] = useState<SafeMediaSettings | null>(null);
-  const analysisSettings = audioAnalysisSettings(lesson, factors);
-  const analysisState = { onAnalysis, setBusy, setStatus };
+  const secondsLeft = useSecondsLeft(phase === "capturing", durationSeconds);
+  const busy = phase !== "idle";
+  const analysisState = { setAudio, setPhase, setStatus };
+
+  // A changed onset threshold or metre family is applied to the numbers already taken from the same audio.
+  useEffect(() => {
+    onAnalysis(audio ? localAudioToEvaluation(audio, { lesson, factors }) : null);
+  }, [audio, factors, lesson, onAnalysis]);
 
   useEffect(() => {
-    // The file input unmounts with the mode, so the selection must not outlive it.
-    fileRef.current = null;
-  }, [mode]);
+    if (!busy) return;
+    onBusyChange?.(true);
+    return () => onBusyChange?.(false);
+  }, [busy, onBusyChange]);
 
   useEffect(() => {
     cancelPendingAnalysis(requestVersionRef, cleanupRef);
-    setBusy(false);
+    // The file input unmounts with the mode, so the selection must not outlive it.
+    fileRef.current = null;
+    setFileSeconds(null);
+    setSelectionStart(0);
+    setSelectionDuration(defaultSelectionSeconds);
+    setPhase("idle");
     setSettings(null);
-    setStatus("No bounded segment has been analyzed.");
-    onAnalysis(null);
+    setStatus(nothingAnalysed);
+    setAudio(null);
     return () => {
       cancelPendingAnalysis(requestVersionRef, cleanupRef);
     };
-  }, [factors, mode, onAnalysis]);
+  }, [mode]);
 
   if (mode === "synthetic") return null;
 
-  function invalidateAnalysis(nextStatus: string): void {
+  function discardAnalysis(nextStatus: string): void {
     cancelPendingAnalysis(requestVersionRef, cleanupRef);
-    setBusy(false);
-    onAnalysis(null);
+    setPhase("idle");
+    setAudio(null);
     setStatus(nextStatus);
   }
 
   function chooseFile(event: ChangeEvent<HTMLInputElement>): void {
-    cancelPendingAnalysis(requestVersionRef, cleanupRef);
-    setBusy(false);
-    fileRef.current = event.currentTarget.files?.[0] ?? null;
-    onAnalysis(null);
-    setStatus(fileRef.current
-      ? "Audio file selected transiently. Its name is not retained; choose the range and analyze locally."
-      : "No file selected.");
+    const file = event.currentTarget.files?.[0] ?? null;
+    fileRef.current = file;
+    setFileSeconds(null);
+    setSelectionStart(0);
+    if (!file) {
+      discardAnalysis("No file chosen.");
+      return;
+    }
+    void readFileLength({ file, gate: beginAnalysisRequest(requestVersionRef, cleanupRef), state: analysisState }).then((seconds) => {
+      if (seconds === null) return;
+      setFileSeconds(seconds);
+      setSelectionDuration(Math.min(defaultSelectionSeconds, maximumDuration(seconds, 0)));
+    });
   }
 
   function beginMicrophoneCapture(): void {
+    finishCaptureRef.current = null;
     void startMicrophoneAnalysis({
-      analysisSettings,
       durationSeconds,
       frameSize,
       gate: beginAnalysisRequest(requestVersionRef, cleanupRef),
+      onCapturing: (finishEarly) => { finishCaptureRef.current = finishEarly; },
+      onCaptureStart,
       state: analysisState,
       setSettings,
     });
@@ -84,8 +115,7 @@ export function AudioInputController({ mode, lesson, factors, onAnalysis }: Audi
 
   function beginFileAnalysis(): void {
     void analyzeFileSelection({
-      analysisSettings,
-      fileRef,
+      file: fileRef.current,
       frameSize,
       gate: beginAnalysisRequest(requestVersionRef, cleanupRef),
       selectionDuration,
@@ -102,48 +132,54 @@ export function AudioInputController({ mode, lesson, factors, onAnalysis }: Audi
       aria-labelledby="mm-audio-input-heading"
     >
       <div className="mm-audio-input__heading">
-        <h2 id="mm-audio-input-heading">Local audio analysis</h2>
+        <h2 id="mm-audio-input-heading">Analyse your own sound</h2>
         <strong>Uncalibrated</strong>
       </div>
       <p className="mm-audio-input__boundary">
-        Audio is never persisted, transmitted, or downloaded. Only bounded derived features and provenance can enter a run.
+        The audio never leaves this browser and is not stored, and neither is the name of a file. Only the results can go into a run. Levels are uncalibrated; pitch, chord, tempo and metre are guesses to check.
       </p>
       <FrameSizeControl
         busy={busy}
         frameSize={frameSize}
         onChange={(next) => {
           setFrameSize(next);
-          invalidateAnalysis("Frame size changed. Analyze a fresh bounded segment before recording.");
+          discardAnalysis("Frame size changed. Analyse again.");
         }}
       />
 
       {mode === "microphone" ? (
         <MicrophoneControls
-          busy={busy}
           durationSeconds={durationSeconds}
           maximumSeconds={AUDIO_ANALYSIS_LIMITS.maximumMicrophoneSeconds}
           minimumSeconds={AUDIO_ANALYSIS_LIMITS.minimumMicrophoneSeconds}
+          onCancel={() => discardAnalysis(cancelled)}
           onDurationChange={(next) => {
             setDurationSeconds(next);
-            invalidateAnalysis("Capture duration changed. Capture a fresh segment before recording.");
+            discardAnalysis("Length changed. Record again.");
           }}
+          onFinish={() => finishCaptureRef.current?.()}
           onStart={beginMicrophoneCapture}
+          phase={phase}
+          secondsLeft={secondsLeft}
           settings={settings}
         />
       ) : (
         <FileControls
-          busy={busy}
+          fileSeconds={fileSeconds}
           maximumSelectionSeconds={AUDIO_ANALYSIS_LIMITS.maximumSelectionSeconds}
           onAnalyze={beginFileAnalysis}
+          onCancel={() => discardAnalysis(cancelled)}
           onFileChange={chooseFile}
           onSelectionDurationChange={(next) => {
             setSelectionDuration(next);
-            invalidateAnalysis("Selection range changed. Analyze the fresh range before recording.");
+            discardAnalysis(rangeChanged);
           }}
           onSelectionStartChange={(next) => {
             setSelectionStart(next);
-            invalidateAnalysis("Selection range changed. Analyze the fresh range before recording.");
+            setSelectionDuration((current) => Math.min(current, maximumDuration(fileSeconds, next)));
+            discardAnalysis(rangeChanged);
           }}
+          phase={phase}
           selectionDuration={selectionDuration}
           selectionStart={selectionStart}
         />
@@ -151,6 +187,27 @@ export function AudioInputController({ mode, lesson, factors, onAnalysis }: Audi
       <p className="mm-audio-input__status" role="status">{status}</p>
     </section>
   );
+}
+
+const defaultSelectionSeconds = 10;
+const cancelled = "Cancelled. Nothing was kept.";
+const rangeChanged = "Part changed. Analyse again.";
+
+function maximumDuration(fileSeconds: number | null, start: number): number {
+  return selectionLimits(fileSeconds, start, AUDIO_ANALYSIS_LIMITS.maximumSelectionSeconds).maximumDuration;
+}
+
+/** Whole seconds until the capture ends by itself. */
+function useSecondsLeft(active: boolean, durationSeconds: number): number {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const startedAt = performance.now();
+    setElapsed(0);
+    const timer = setInterval(() => setElapsed((performance.now() - startedAt) / 1000), 250);
+    return () => clearInterval(timer);
+  }, [active]);
+  return Math.max(0, Math.ceil(durationSeconds - elapsed));
 }
 
 function cancelPendingAnalysis(

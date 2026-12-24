@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { downloadPortfolioJson, portfolioDownloadFilename, portfolioDownloadMimeType } from "./download";
+import { downloadPortfolioJson, portfolioDownloadMimeType, portfolioFilename } from "./download";
 
 describe("portfolio download", () => {
   afterEach(() => {
@@ -7,8 +7,13 @@ describe("portfolio download", () => {
     vi.useRealTimers();
   });
 
-  it("pins the filename and MIME type", () => {
-    expect(portfolioDownloadFilename).toBe("musica-mathematica-portfolio.json");
+  it("pins the filenames, with the local date, and the MIME type", () => {
+    const evening = new Date(2026, 11, 24, 23, 59);
+    expect(portfolioFilename(evening, false)).toBe("musica-mathematica-portfolio-2026-12-24.json");
+    expect(portfolioFilename(evening, true)).toBe("musica-mathematica-demo-portfolio-2026-12-24.json");
+    expect(portfolioFilename(new Date(2027, 0, 5), false)).toBe("musica-mathematica-portfolio-2027-01-05.json");
+    expect(portfolioFilename(evening, false, "original")).toBe("musica-mathematica-portfolio-original-2026-12-24.json");
+    expect(portfolioFilename(evening, true, "copy")).toBe("musica-mathematica-demo-portfolio-copy-2026-12-24.json");
     expect(portfolioDownloadMimeType).toBe("application/json");
   });
 
@@ -33,11 +38,11 @@ describe("portfolio download", () => {
     vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
     vi.stubGlobal("Blob", FakeBlob);
 
-    downloadPortfolioJson("{\"version\":2}");
+    downloadPortfolioJson("{\"version\":2}", "portfolio.json");
 
     expect(blobs).toEqual([{ parts: ["{\"version\":2}"], options: { type: "application/json" } }]);
     expect(createElement).toHaveBeenCalledWith("a");
-    expect(link.download).toBe("musica-mathematica-portfolio.json");
+    expect(link.download).toBe("portfolio.json");
     expect(link.href).toBe("blob:portfolio");
     // Revoking in the same task can cancel the download in some browsers.
     expect(events).toEqual(["append", "click:blob:portfolio", "remove"]);

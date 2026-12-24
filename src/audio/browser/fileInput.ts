@@ -15,7 +15,7 @@ type AudioDecoder = Readonly<{
   decodeAudioData(audioData: ArrayBuffer): Promise<AudioBuffer>;
 }>;
 
-type AudioFile = Pick<File, "type" | "size" | "arrayBuffer">;
+type AudioFile = Pick<File, "type" | "size" | "arrayBuffer"> & Partial<Pick<File, "name">>;
 
 export type AudioMetadataProbe = (
   file: AudioFile,
@@ -29,14 +29,50 @@ export type DecodeAudioSelectionOptions = Readonly<{
 
 const metadataTimeoutMilliseconds = 10_000;
 
-export function validateAudioFile(file: Pick<File, "type" | "size">): void {
-  if (!file.type.toLowerCase().startsWith("audio/")) {
-    throw new AudioInputError("invalid-file-type", "Choose a browser-decodable file with an audio/* media type.");
-  }
+// Some systems report no type, or a video container, for plain audio files.
+const ambiguousMediaTypes = ["", "video/mp4", "video/ogg"];
+const audioExtensions = ["wav", "mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "aif", "aiff", "aifc", "weba", "webm"];
+
+/** The name is read only for its extension. */
+export function validateAudioFile(file: Pick<AudioFile, "type" | "size" | "name">): void {
+  if (!hasAudioType(file)) throw new AudioInputError("invalid-file-type", "Choose an audio file, for example WAV, MP3 or M4A.");
   if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > AUDIO_ANALYSIS_LIMITS.maximumFileBytes) {
     throw new AudioInputError(
       "file-too-large",
-      `Audio files must be non-empty and no larger than ${AUDIO_ANALYSIS_LIMITS.maximumFileBytes / (1024 * 1024)} MiB.`,
+      `The file must not be empty or larger than ${AUDIO_ANALYSIS_LIMITS.maximumFileBytes / (1024 * 1024)} MiB.`,
+    );
+  }
+}
+
+function hasAudioType(file: Pick<AudioFile, "type" | "name">): boolean {
+  const type = file.type.toLowerCase();
+  if (type.startsWith("audio/")) return true;
+  const extension = file.name?.split(".").at(-1)?.toLowerCase() ?? "";
+  return ambiguousMediaTypes.includes(type) && audioExtensions.includes(extension);
+}
+
+/** Channel count from a WAV or AIFF header; null for every other format. */
+export function headerChannelCount(encoded: ArrayBuffer): number | null {
+  const view = new DataView(encoded);
+  if (view.byteLength < 12) return null;
+  const tag = (offset: number): string => String.fromCharCode(...new Uint8Array(encoded, offset, 4));
+  const isWav = tag(0) === "RIFF" && tag(8) === "WAVE";
+  const isAiff = tag(0) === "FORM" && (tag(8) === "AIFF" || tag(8) === "AIFC");
+  if (!isWav && !isAiff) return null;
+  for (let offset = 12; offset + 12 <= view.byteLength;) {
+    if (isWav && tag(offset) === "fmt ") return view.getUint16(offset + 10, true);
+    if (isAiff && tag(offset) === "COMM") return view.getUint16(offset + 8, false);
+    const chunkSize = view.getUint32(offset + 4, isWav);
+    offset += 8 + chunkSize + chunkSize % 2;
+  }
+  return null;
+}
+
+function validateChannelCount(channelCount: number | null): void {
+  if (channelCount !== null && channelCount > AUDIO_ANALYSIS_LIMITS.maximumFileChannels) {
+    throw new AudioInputError(
+      "too-many-channels",
+      `The file has ${channelCount} channels. Use a file with up to ${AUDIO_ANALYSIS_LIMITS.maximumFileChannels}, for example a stereo mix.`,
     );
   }
 }
@@ -55,10 +91,15 @@ export async function decodeAudioSelection(
     throwIfAborted(options.signal);
     const encoded = await file.arrayBuffer();
     throwIfAborted(options.signal);
+    // Decoding many channels can take hundreds of megabytes, so the header is checked first.
+    validateChannelCount(headerChannelCount(encoded));
     const decoded = await decoder.decodeAudioData(encoded);
     throwIfAborted(options.signal);
     validateDecodedDuration(decoded.duration);
-    const validatedRange = validateAnalysisRange(range, decoded.duration);
+    validateChannelCount(decoded.numberOfChannels);
+    // The decoder may return slightly less than the length shown to the learner; the range then ends with the audio.
+    const decodedEnd = range.endSeconds <= metadataDuration + 1e-6 ? Math.min(range.endSeconds, decoded.duration) : range.endSeconds;
+    const validatedRange = validateAnalysisRange({ startSeconds: range.startSeconds, endSeconds: decodedEnd }, decoded.duration);
     const startFrame = Math.floor(validatedRange.startSeconds * decoded.sampleRate);
     // Rounding start and end separately can add one frame beyond the selection limit.
     const endFrame = Math.min(
@@ -86,7 +127,7 @@ export async function decodeAudioSelection(
     });
   } catch (error) {
     if (error instanceof AudioInputError) throw error;
-    throw new AudioInputError("decode-failed", "The browser could not decode this audio file.");
+    throw new AudioInputError("decode-failed", "The browser could not read this file. Try another format, for example WAV.");
   }
 }
 
@@ -106,7 +147,7 @@ export function probeAudioDuration(
     const timeout = setTimeout(() => {
       settle(() => reject(new AudioInputError(
         "decode-failed",
-        "The browser could not read this audio file's duration within the local metadata limit.",
+        "Reading the length of this file took too long. Try another format, for example WAV.",
       )));
     }, metadataTimeoutMilliseconds);
 
@@ -136,7 +177,7 @@ export function probeAudioDuration(
     const onError = (): void => {
       settle(() => reject(new AudioInputError(
         "decode-failed",
-        "The browser could not read this audio file's duration.",
+        "The browser could not read this file. Try another format, for example WAV.",
       )));
     };
 
@@ -151,12 +192,12 @@ export function probeAudioDuration(
 
 function validateDecodedDuration(duration: number): void {
   if (!Number.isFinite(duration) || duration <= 0) {
-    throw new AudioInputError("decode-failed", "The browser decoded no usable audio samples.");
+    throw new AudioInputError("decode-failed", "The browser could not find the length of this file. Try another format, for example WAV.");
   }
   if (duration > AUDIO_ANALYSIS_LIMITS.maximumDecodedSeconds) {
     throw new AudioInputError(
       "decoded-audio-too-long",
-      `Decoded audio must be at most ${AUDIO_ANALYSIS_LIMITS.maximumDecodedSeconds} seconds long.`,
+      `The file is longer than ${AUDIO_ANALYSIS_LIMITS.maximumDecodedSeconds} s. Shorten it first.`,
     );
   }
 }

@@ -1,5 +1,5 @@
 import type { AudioFrame, QueueStatus } from "../analysis/contracts";
-import type { AudioSelectionSummary, FrameAnalysis, TemporalHypotheses } from "../analysis/analysis";
+import type { AudioSelectionSummary, FrameAnalysis } from "../analysis/analysis";
 
 export type WorkletCreditMessage = Readonly<{ type: "credits"; count: number }>;
 export type WorkletAttachMessage = Readonly<{ type: "attach-output"; port: MessagePort }>;
@@ -8,28 +8,31 @@ export type WorkerAttachMessage = Readonly<{
   type: "attach-input";
   port: MessagePort;
   queueCapacity: number;
-  onsetSensitivity?: number;
 }>;
 export type WorkerFrameMessage = Readonly<{ type: "audio-frame"; frame: AudioFrame }>;
-export type WorkerStreamEndMessage = Readonly<{ type: "audio-stream-end" }>;
+export type WorkerStreamEndMessage = Readonly<{
+  type: "audio-stream-end";
+  /** Frames dropped after the last delivered one. */
+  droppedBefore: number;
+}>;
 export type WorkerSelectionMessage = Readonly<{
   type: "analyze-selection";
   requestId: string;
   samples: Float32Array;
   sampleRateHz: number;
   frameSize: 2048 | 4096;
-  onsetSensitivity?: number;
 }>;
+/** Preview while the capture runs: the newest frame and the summary so far. */
 export type WorkerResultMessage = Readonly<{
   type: "analysis-result";
-  result: FrameAnalysis;
-  temporal: TemporalHypotheses;
+  frame: FrameAnalysis;
+  summary: AudioSelectionSummary;
   queue: QueueStatus;
 }>;
 export type WorkerCompleteMessage = Readonly<{
   type: "analysis-complete";
-  result: FrameAnalysis | null;
-  temporal: TemporalHypotheses;
+  /** Null when no frame arrived. */
+  summary: AudioSelectionSummary | null;
   queue: QueueStatus;
 }>;
 export type WorkerSelectionResultMessage = Readonly<{

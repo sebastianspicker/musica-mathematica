@@ -14,6 +14,8 @@ export type VoiceLeadingMove = {
 export type VoiceLeading = {
   moves: readonly VoiceLeadingMove[];
   distance: number;
+  /** Other assignments with the same total. */
+  ties: number;
 };
 
 export type WeightedEdge = {
@@ -98,10 +100,16 @@ export function minimalVoiceLeading(
   const to = toPitchClasses.map(normalizePitchClass);
   let bestMoves: VoiceLeadingMove[] | undefined;
   let bestDistance = Number.POSITIVE_INFINITY;
+  let ties = 0;
 
   function assign(fromIndex: number, usedTargets: readonly boolean[], moves: readonly VoiceLeadingMove[], distance: number): void {
-    if (distance >= bestDistance) return;
+    if (distance > bestDistance) return;
     if (fromIndex === from.length) {
+      if (distance === bestDistance) {
+        ties += 1;
+        return;
+      }
+      ties = 0;
       bestDistance = distance;
       bestMoves = [...moves];
       return;
@@ -122,7 +130,7 @@ export function minimalVoiceLeading(
   }
 
   assign(0, Array<boolean>(to.length).fill(false), [], 0);
-  return { moves: bestMoves ?? [], distance: bestDistance };
+  return { moves: bestMoves ?? [], distance: bestDistance, ties };
 }
 
 function assertGraphNode(name: string, node: number, nodeCount: number): void {

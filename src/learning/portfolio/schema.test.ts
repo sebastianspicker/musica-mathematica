@@ -27,7 +27,7 @@ it("keeps the v2 golden field names and schema version", () => {
     },
   };
 
-  expect(exportPortfolioJson(portfolio, testCurriculum)).toBe(JSON.stringify(golden));
+  expect(exportPortfolioJson(portfolio, testCurriculum)?.json).toBe(JSON.stringify(golden));
 });
 
 describe("portfolio constants", () => {

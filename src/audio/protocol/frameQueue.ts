@@ -25,6 +25,11 @@ export class AudioFrameSequenceTracker {
     return this.status(true);
   }
 
+  /** Counts frames dropped after the last accepted one. */
+  noteDroppedAtEnd(count: number): void {
+    this.sequenceGaps += Math.max(0, count);
+  }
+
   getStatus(): QueueStatus {
     return this.status(true);
   }

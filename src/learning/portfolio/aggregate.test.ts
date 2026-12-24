@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { lessonStages, type LessonStage } from "../stages";
 import {
+  type LearningPortfolioV2,
+  type LessonAttemptV2,
   type TrialSnapshotV2,
   maximumResponseCodePoints,
   maximumTracePointsPerTrial,
@@ -8,13 +11,20 @@ import {
 import {
   activeAttempt,
   advanceAttempt,
+  continuesAttempt,
   createAttemptV2,
   createPortfolio,
   createTrialSnapshot,
+  hasWork,
+  mergeByLesson,
+  conflictingLessons,
   nextRunIndex,
   recordTrial,
   recordedRunWasTrimmed,
+  removeLatestTrial,
+  reopenExperiment,
   runLabel,
+  selectLesson,
   setAttemptPrediction,
   setAttemptResponse,
   updateAttempt,
@@ -110,6 +120,176 @@ describe("portfolio aggregate", () => {
   });
 });
 
+describe("order of recorded runs", () => {
+  const at = (id: string, bpm: number, recordedAt: string): TrialSnapshotV2 => ({ ...trial(id), recordedAt, factors: { bpm, beatsPerBar: 4 } });
+  const start = {
+    ...createAttemptV2(testCurriculum, "phase-proportion", "from-bpm-to-period", "2026-08-28T10:00:00.000Z"),
+    stage: "experiment" as const,
+    prediction: "The period halves.",
+  };
+  const store = (attempt: LessonAttemptV2) => activeAttempt(testCurriculum, updateAttempt(testCurriculum, createPortfolio(testCurriculum), attempt));
+
+  it("keeps recording order after the computer clock was set back", () => {
+    let attempt = store(recordTrial(testCurriculum, start, at("Run A", 90, "2026-08-28T12:00:00.000Z")));
+    attempt = store(recordTrial(testCurriculum, attempt, at("Run B", 120, "2026-08-28T11:00:00.000Z")));
+    attempt = store(recordTrial(testCurriculum, attempt, at("Run 3", 150, "2026-08-28T11:01:00.000Z")));
+    expect(attempt.trials.map((item) => item.factors.bpm)).toEqual([90, 120, 150]);
+  });
+
+  it("keeps new runs at the limit although the earlier ones carry later times", () => {
+    let attempt = store({ ...start, trials: Array.from({ length: 12 }, (_, index) => at(runLabel(index), 60 + index, "2099-01-01T00:00:00.000Z")) });
+    for (const bpm of [201, 202, 203]) {
+      attempt = store(recordTrial(testCurriculum, attempt, at(runLabel(nextRunIndex(attempt.trials)), bpm, "2026-08-28T11:00:00.000Z")));
+      expect(attempt.trials.at(-1)?.factors.bpm).toBe(bpm);
+    }
+    expect(attempt.trials.slice(-3).map((item) => item.id)).toEqual(["Run 13", "Run 14", "Run 15"]);
+  });
+});
+
+describe("inquiry stages", () => {
+  const now = "2026-08-28T12:00:00.000Z";
+  const at = (stage: LessonStage): LessonAttemptV2 => ({
+    ...createAttemptV2(testCurriculum, "phase-proportion", "from-bpm-to-period", "2026-08-28T10:00:00.000Z"),
+    stage, prediction: "The period halves.", explanation: "Kept explanation.", trials: [trial("Run A"), trial("Run B")],
+  });
+
+  it.each(["experiment", "compare", "explain", "perform", "transfer", "debrief"] as const)("locks the prediction from %s on", (stage) => {
+    expect(setAttemptPrediction(at(stage), "Another idea.", now)).toEqual(at(stage));
+  });
+
+  it.each([
+    ["explanation", "explain"], ["performanceReflection", "perform"], ["transferResponse", "transfer"],
+  ] as const)("accepts %s only at %s", (field, own) => {
+    for (const stage of lessonStages) {
+      expect(setAttemptResponse(at(stage), field, "New text.", now)[field] === "New text.").toBe(stage === own);
+    }
+  });
+
+  it("accepts a run only in the experiment", () => {
+    for (const stage of lessonStages) {
+      expect(recordTrial(testCurriculum, at(stage), trial("Run 3"), now).trials.length === 3).toBe(stage === "experiment");
+    }
+  });
+
+  it("refuses transfer and debrief without the text before them", () => {
+    expect(advanceAttempt(at("perform"), "transfer", now).stage).toBe("perform");
+    expect(advanceAttempt(at("transfer"), "debrief", now).stage).toBe("transfer");
+  });
+
+  it.each(["compare", "explain"] as const)("returns from %s to record another run, with prediction, runs and answers", (stage) => {
+    const reopened = reopenExperiment(at(stage), now);
+    expect(reopened).toEqual({ ...at(stage), stage: "experiment", updatedAt: now });
+    const compared = advanceAttempt(recordTrial(testCurriculum, reopened, trial("Run 3"), now), "compare", now);
+    expect(compared).toMatchObject({ stage: "compare", prediction: "The period halves.", explanation: "Kept explanation." });
+    expect(compared.trials.map((run) => run.id)).toEqual(["Run A", "Run B", "Run 3"]);
+  });
+
+  it("does not return to the experiment from any other stage", () => {
+    for (const stage of lessonStages.filter((candidate) => candidate !== "compare" && candidate !== "explain")) {
+      expect(reopenExperiment(at(stage), now)).toEqual(at(stage));
+    }
+  });
+
+  it("removes the latest run only in the experiment", () => {
+    for (const stage of lessonStages) {
+      expect(removeLatestTrial(at(stage), now).trials.map((run) => run.id)).toEqual(stage === "experiment" ? ["Run A"] : ["Run A", "Run B"]);
+    }
+    const none = { ...at("experiment"), trials: [] };
+    expect(removeLatestTrial(none, now)).toBe(none);
+  });
+
+  it("never gives a new run the label of a run that is still there", () => {
+    const next = (...ids: string[]) => runLabel(nextRunIndex(ids.map((id) => trial(id))));
+    expect(next("Run A")).toBe("Run B");
+    expect(next("Run B")).toBe("Run 3");
+    expect(next("Run 7", "Run A")).toBe("Run 8");
+    expect(next("Run 13", "First try")).toBe("Run 14");
+    const full = { ...at("experiment"), trials: Array.from({ length: 12 }, (_, index) => trial(runLabel(index + 2))) };
+    const removed = removeLatestTrial(full, now);
+    expect(removed.trials.map((run) => run.id)).not.toContain(runLabel(nextRunIndex(removed.trials)));
+  });
+});
+
+describe("lessons without work", () => {
+  const visited = createAttemptV2(testCurriculum, "phase-proportion", "from-bpm-to-period", "2026-08-28T10:00:00.000Z");
+
+  it("are not stored by opening them", () => {
+    const portfolio = createPortfolio(testCurriculum);
+    const selected = selectLesson(testCurriculum, portfolio, "ensemble-dynamics", "lock-in-and-order");
+    expect(selected).toEqual({ ...portfolio, active: { labId: "ensemble-dynamics", lessonId: "lock-in-and-order" } });
+    expect(activeAttempt(testCurriculum, selected)).toMatchObject({ lessonId: "lock-in-and-order", stage: "orient", trials: [] });
+    expect(selectLesson(testCurriculum, selected, "ensemble-dynamics", "lock-in-and-order")).toBe(selected);
+    expect(selectLesson(testCurriculum, selected, "ensemble-dynamics", "added-later")).toBe(selected);
+  });
+
+  it.each([
+    [{}, false], [{ stage: "predict" }, true], [{ prediction: "x" }, true], [{ explanation: "x" }, true], [{ trials: [trial("Run A")] }, true],
+  ] as const)("are told apart: %o", (change, expected) => {
+    expect(hasWork({ ...visited, ...change })).toBe(expected);
+  });
+});
+
+describe("mergeByLesson", () => {
+  const [a, b, c] = ["from-bpm-to-period", "second", "third"].map((lessonId): LessonAttemptV2 => ({ version: 2, labId: "phase-proportion", lessonId, stage: "predict", trials: [], updatedAt: "2026-08-28T10:00:00.000Z" })) as [LessonAttemptV2, LessonAttemptV2, LessonAttemptV2];
+  const of = (...attempts: LessonAttemptV2[]): LearningPortfolioV2 => ({ ...createPortfolio(testCurriculum), attempts: Object.fromEntries(attempts.map((attempt) => [attempt.lessonId, attempt])) });
+  const changed = (attempt: LessonAttemptV2, prediction: string): LessonAttemptV2 => ({ ...attempt, prediction });
+
+  it("keeps lessons changed here and takes every other from storage", () => {
+    const mine = changed(a, "mine");
+    expect(mergeByLesson(of(a, b), of(mine, b), of(a, changed(b, "theirs"), c))).toEqual(of(mine, changed(b, "theirs"), c));
+  });
+
+  it("follows a clear elsewhere, except for work not saved here", () => {
+    expect(mergeByLesson(of(a, b), of(a, b), of())).toEqual(of());
+    expect(mergeByLesson(of(a, b), of(a, changed(b, "mine")), of())).toEqual(of(changed(b, "mine")));
+  });
+
+  it("takes a lesson that goes on from the one here, but not over a step back made here", () => {
+    const further = { ...changed(a, "mine"), stage: "experiment" as const };
+    expect(mergeByLesson(of(a), of(changed(a, "mine")), of(further))).toEqual(of(further));
+    expect(mergeByLesson(of(further), of(changed(a, "mine")), of(further))).toEqual(of(changed(a, "mine")));
+  });
+
+  it("names the lessons whose stored version would be lost", () => {
+    const [mine, theirs] = [changed(a, "mine"), changed(a, "theirs")];
+    expect(conflictingLessons(of(a, b), of(mine, b), of(theirs, changed(b, "theirs")))).toEqual([a.lessonId]);
+    expect(conflictingLessons(of(a, b), of(b), of(theirs, b))).toEqual([a.lessonId]);
+    expect(conflictingLessons(of(a), of(mine), of(a))).toEqual([]);
+    expect(conflictingLessons(of(a), of(mine), of({ ...mine, stage: "experiment" }))).toEqual([]);
+    expect(conflictingLessons(of(a), of(mine), of())).toEqual([]);
+  });
+
+  it("does not bring back a lesson removed here", () => {
+    expect(mergeByLesson(of(a, b), of(b), of(a, b))).toEqual(of(b));
+  });
+});
+
+describe("continuesAttempt", () => {
+  const earlier: LessonAttemptV2 = {
+    ...createAttemptV2(testCurriculum, "phase-proportion", "from-bpm-to-period", "2026-08-28T10:00:00.000Z"),
+    stage: "explain", prediction: "The period halves.", explanation: "Because.", trials: [trial("Run A"), trial("Run B")],
+  };
+
+  it.each<[string, Partial<LessonAttemptV2>, boolean]>([
+    ["itself", {}, true],
+    ["more runs and answers", { stage: "transfer", performanceReflection: "Steady.", trials: [...earlier.trials, trial("Run 3")] }, true],
+    ["another prediction", { prediction: "No change." }, false],
+    ["another answer", { explanation: "No idea." }, false],
+    ["a missing answer", { explanation: undefined }, false],
+    ["an earlier stage", { stage: "compare" }, false],
+    ["one run fewer", { trials: [trial("Run A")] }, false],
+    ["another first run", { trials: [trial("Run X"), trial("Run B"), trial("Run 3")] }, false],
+  ])("judges %s", (_name, change, expected) => {
+    expect(continuesAttempt({ ...earlier, ...change }, earlier)).toBe(expected);
+  });
+
+  it("accepts a first prediction only while there are no runs", () => {
+    const started: LessonAttemptV2 = { ...earlier, stage: "predict", prediction: undefined, explanation: undefined, trials: [] };
+    expect(continuesAttempt(earlier, started)).toBe(true);
+    expect(continuesAttempt(earlier, { ...started, trials: [trial("Run A")] })).toBe(false);
+  });
+});
+
 describe("recorded run trimming notice", () => {
   const attempt = {
     ...createAttemptV2(testCurriculum, "phase-proportion", "from-bpm-to-period", "2026-08-28T10:00:00.000Z"),
@@ -139,11 +319,11 @@ describe("recorded run trimming notice", () => {
     expect(recordedRunWasTrimmed(previous, submitted, next)).toBe(true);
   });
 
-  it("reports reduced trace data", () => {
+  it("does not report a thinned trace, which no screen shows", () => {
     const submitted = trial("Run 3", Array.from({ length: 300 }, (_, x) => ({ x, y: x, series: "test" })));
     const next = recordTrial(testCurriculum, attempt, submitted);
     expect(next.trials.at(-1)?.trace).toHaveLength(256);
-    expect(recordedRunWasTrimmed(attempt, submitted, next)).toBe(true);
+    expect(recordedRunWasTrimmed(attempt, submitted, next)).toBe(false);
   });
 });
 

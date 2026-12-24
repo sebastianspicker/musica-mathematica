@@ -1,15 +1,11 @@
 /// <reference lib="webworker" />
 
 import {
-  analyzeAudioFrame,
   analyzeAudioSelection,
-  analyzeFluxHistory,
-  summarizeAudioSelection,
+  SelectionCollector,
   type FrameAnalysis,
-  type TemporalHypotheses,
 } from "../analysis/analysis";
-import { AUDIO_ANALYSIS_LIMITS } from "../analysis/contracts";
-import { spectralFlux } from "../analysis/features";
+import { AUDIO_ANALYSIS_LIMITS, assertSupportedFrameSize, type AudioFrame } from "../analysis/contracts";
 import { analyzeSpectrumWithFftJs } from "../analysis/fftJsAdapter";
 import { AudioFrameSequenceTracker } from "../protocol/frameQueue";
 import type {
@@ -35,7 +31,7 @@ function isWorkerFrameMessage(message: unknown): message is WorkerFrameMessage {
 }
 
 function isWorkerStreamEndMessage(message: unknown): message is WorkerStreamEndMessage {
-  return isObjectRecord(message) && message.type === "audio-stream-end";
+  return isObjectRecord(message) && message.type === "audio-stream-end" && typeof message.droppedBefore === "number";
 }
 
 function postAnalysisError(error: unknown, requestId?: string): void {
@@ -49,16 +45,10 @@ function postAnalysisError(error: unknown, requestId?: string): void {
 
 function handleSelectionAnalysis(message: WorkerSelectionMessage): void {
   try {
-    const analysis = analyzeAudioSelection(
-      message.samples,
-      message.sampleRateHz,
-      analyzeSpectrumWithFftJs,
-      { frameSize: message.frameSize, onsetSensitivity: message.onsetSensitivity },
-    );
     const response: AnalysisWorkerMessage = {
       type: "selection-result",
       requestId: message.requestId,
-      result: summarizeAudioSelection(analysis),
+      result: analyzeAudioSelection(message.samples, message.sampleRateHz, analyzeSpectrumWithFftJs, message.frameSize),
     };
     workerScope.postMessage(response);
   } catch (error) {
@@ -69,46 +59,21 @@ function handleSelectionAnalysis(message: WorkerSelectionMessage): void {
 type StreamingAnalysisSession = {
   readonly inputPort: MessagePort;
   readonly queue: AudioFrameSequenceTracker;
-  readonly fluxHistory: number[];
-  readonly onsetSensitivity?: number;
   accepting: boolean;
-  previousMagnitudes: Float64Array | null;
-  latestResult: FrameAnalysis | null;
+  collector: SelectionCollector | null;
   lastPublishedStartSeconds: number | null;
-  sampleRateHz: number | null;
-  hopSize: number | null;
 };
 
-const TEMPORAL_PUBLICATION_INTERVAL_SECONDS = 0.25;
-const EMPTY_TEMPORAL: TemporalHypotheses = Object.freeze({
-  onsetTimesSeconds: Object.freeze([]),
-  tempoHypotheses: Object.freeze([]),
-  meterHypotheses: Object.freeze([]),
-});
+const PREVIEW_INTERVAL_SECONDS = 0.25;
 
-function handleStreamingFrame(session: StreamingAnalysisSession, message: WorkerFrameMessage): void {
+function handleStreamingFrame(session: StreamingAnalysisSession, { frame }: WorkerFrameMessage): void {
   try {
     if (!session.accepting) return;
-    if (session.queue.accept(message.frame).accepted) {
-      const nextFrame = message.frame;
-      const result = analyzeAudioFrame(nextFrame, analyzeSpectrumWithFftJs);
-      const maximumHistoryFrames = Math.ceil(
-        AUDIO_ANALYSIS_LIMITS.maximumMicrophoneSeconds * nextFrame.sampleRateHz / (nextFrame.samples.length / 2),
-      );
-      for (let missing = 0; missing < nextFrame.droppedBefore; missing += 1) session.fluxHistory.push(0);
-      const flux = session.previousMagnitudes && nextFrame.droppedBefore === 0
-        ? spectralFlux(result.spectrum.magnitudes, session.previousMagnitudes)
-        : 0;
-      session.fluxHistory.push(flux);
-      if (session.fluxHistory.length > maximumHistoryFrames) {
-        session.fluxHistory.splice(0, session.fluxHistory.length - maximumHistoryFrames);
-      }
-      session.previousMagnitudes = result.spectrum.magnitudes;
-      session.latestResult = result;
-      session.sampleRateHz = nextFrame.sampleRateHz;
-      session.hopSize = nextFrame.samples.length / 2;
-      if (shouldPublishTemporal(session, result.startSeconds)) publishStreamingResult(session);
-    }
+    // The deadline ends a capture long before this; it only keeps the history finite.
+    if (frame.startSample / frame.sampleRateHz > AUDIO_ANALYSIS_LIMITS.maximumSelectionSeconds) return;
+    if (!session.queue.accept(frame).accepted) return;
+    const result = collectorFor(session, frame).add(frame);
+    if (shouldPublishPreview(session, result.startSeconds)) publishPreview(session, result);
   } catch (error) {
     postAnalysisError(error);
   } finally {
@@ -117,41 +82,38 @@ function handleStreamingFrame(session: StreamingAnalysisSession, message: Worker
   }
 }
 
-function shouldPublishTemporal(session: StreamingAnalysisSession, startSeconds: number): boolean {
+function collectorFor(session: StreamingAnalysisSession, frame: AudioFrame): SelectionCollector {
+  if (session.collector) return session.collector;
+  const frameSize = frame.samples.length;
+  assertSupportedFrameSize(frameSize);
+  session.collector = new SelectionCollector(frame.sampleRateHz, frameSize, analyzeSpectrumWithFftJs);
+  return session.collector;
+}
+
+function shouldPublishPreview(session: StreamingAnalysisSession, startSeconds: number): boolean {
   return session.lastPublishedStartSeconds === null
-    || startSeconds - session.lastPublishedStartSeconds >= TEMPORAL_PUBLICATION_INTERVAL_SECONDS;
+    || startSeconds - session.lastPublishedStartSeconds >= PREVIEW_INTERVAL_SECONDS;
 }
 
-function updateTemporal(session: StreamingAnalysisSession): TemporalHypotheses {
-  if (session.sampleRateHz === null || session.hopSize === null) return EMPTY_TEMPORAL;
-  return analyzeFluxHistory(
-    session.fluxHistory,
-    session.sampleRateHz,
-    session.hopSize,
-    session.onsetSensitivity,
-  );
-}
-
-function publishStreamingResult(session: StreamingAnalysisSession): void {
-  const result = session.latestResult;
-  if (!result) return;
+function publishPreview(session: StreamingAnalysisSession, frame: FrameAnalysis): void {
+  if (!session.collector) return;
   const response: AnalysisWorkerMessage = {
     type: "analysis-result",
-    result,
-    temporal: updateTemporal(session),
+    frame,
+    summary: session.collector.summary(),
     queue: session.queue.getStatus(),
   };
-  session.lastPublishedStartSeconds = result.startSeconds;
+  session.lastPublishedStartSeconds = frame.startSeconds;
   workerScope.postMessage(response);
 }
 
-function completeStreamingAnalysis(session: StreamingAnalysisSession): void {
+function completeStreamingAnalysis(session: StreamingAnalysisSession, droppedAtEnd: number): void {
   if (!session.accepting) return;
   session.accepting = false;
+  session.queue.noteDroppedAtEnd(droppedAtEnd);
   const response: AnalysisWorkerMessage = {
     type: "analysis-complete",
-    result: session.latestResult,
-    temporal: updateTemporal(session),
+    summary: session.collector?.summary() ?? null,
     queue: session.queue.getStatus(),
   };
   workerScope.postMessage(response);
@@ -161,20 +123,15 @@ function attachStreamingAnalysis(message: WorkerAttachMessage): void {
   const session: StreamingAnalysisSession = {
     inputPort: message.port,
     queue: new AudioFrameSequenceTracker(),
-    fluxHistory: [],
-    onsetSensitivity: message.onsetSensitivity,
     accepting: true,
-    previousMagnitudes: null,
-    latestResult: null,
+    collector: null,
     lastPublishedStartSeconds: null,
-    sampleRateHz: null,
-    hopSize: null,
   };
   session.inputPort.onmessage = (frameEvent: MessageEvent<unknown>) => {
     if (isWorkerFrameMessage(frameEvent.data)) {
       handleStreamingFrame(session, frameEvent.data);
     } else if (isWorkerStreamEndMessage(frameEvent.data)) {
-      completeStreamingAnalysis(session);
+      completeStreamingAnalysis(session, frameEvent.data.droppedBefore);
     }
   };
   session.inputPort.start();

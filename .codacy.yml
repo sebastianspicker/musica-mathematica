@@ -1,5 +1,5 @@
 ---
-# Tests, fixtures and benchmark harnesses: CI already lints and runs them.
+# Tests, fixtures and benchmark harnesses. CI lints them and runs the tests, not the benchmarks.
 exclude_paths:
   - "**/*.test.ts"
   - "**/*.test.tsx"

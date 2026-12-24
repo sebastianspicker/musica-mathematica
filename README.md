@@ -61,22 +61,25 @@ Record a baseline, then adjust a factor. Here, Run A uses 90 BPM and the
 unrecorded preview uses 120 BPM. The beat period changes from about 0.667 to
 0.500 seconds while beats per bar stays at four.
 
-![Experiment notebook with a committed prediction, recorded Run A at 90 BPM, and a preview at 120 BPM](docs/assets/screenshots/experiment.png)
+![Experiment stage with the locked prediction, the beats of recorded Run A at 90 BPM drawn above a dashed preview at 120 BPM, and the tempo setting beside them](docs/assets/screenshots/experiment.png)
 
 ### 3. Compare and explain
 
-The comparison keeps both recorded runs and their units visible. Continue
+The comparison keeps both recorded runs and their units visible. Each lesson
+draws its own model, and both runs share one scale. Red marks only what
+changed and its effect. Most lessons can also be heard. Continue
 with an explanation, a listening or performance activity, and a reflection on
 what the model can tell you.
 
-![Controlled comparison of 90 and 120 BPM, showing beat periods of 0.667 and 0.500 seconds and unchanged beats per bar](docs/assets/screenshots/controlled-comparison.png)
+![Controlled comparison of 90 and 120 BPM, showing beats of 0.667 and 0.500 seconds and unchanged beats per bar](docs/assets/screenshots/controlled-comparison.png)
 
 ### 4. Explore another idea
 
 Open **Lessons** to browse all eight domains. **My learning** lets you return
-to saved inquiries, export your portfolio, or switch to presentation mode.
+to saved inquiries and export or import your portfolio. **Present** in the
+header fits one stage to a projector screen; Escape ends it.
 
-![Lesson chooser showing foundation, model, and critique lessons for phase, ensemble dynamics, rhythm, and tuning](docs/assets/screenshots/curriculum.png)
+![Lesson index with one row per domain, its foundation, model, and critique lessons, and the stage reached in each](docs/assets/screenshots/curriculum.png)
 
 ## What you can explore
 
@@ -86,7 +89,7 @@ Each domain has a foundation lesson, a model lesson, and a critique lesson.
 | --- | --- | --- | --- |
 | Phase & Proportion | From BPM to Period | Polyrhythm Return Times | Phase on the Circle |
 | Ensemble Dynamics | Lock-In and Order | Delay, Jitter, and Topology | External Pulse or Peer Adaptation |
-| Rhythm & Meter | Cycles and Euclidean Rhythm | Autocorrelation, Spectrum, and Meter | Recorded-Onset Hypotheses |
+| Rhythm & Metre | Cycles and Euclidean Rhythm | Autocorrelation, Spectrum, and Metre | Recorded-Onset Hypotheses |
 | Pitch & Tuning | Ratios, Logs, and Cents | Temperaments and Commas | Timbre Changes Consonance |
 | Harmony & Geometry | Pitch-Class Symmetry | Tonnetz and Voice-Leading | Chord Hypotheses |
 | Timbre & Acoustics | Resonance, Modes, and Partials | Fourier, Windows, and Aliasing | Time-Varying Timbre |
@@ -101,7 +104,7 @@ debrief.
 
 ## Run locally
 
-Use Node.js `^20.19.0`, `^22.13.0`, or `>=24` and pnpm `11.6.0`.
+Use Node.js `^22.13.0` or `>=24` and pnpm `11.6.0`.
 If `pnpm` is not on your path, install it with
 `npm install --global pnpm@11.6.0`. Node.js 25 and later no longer bundle
 Corepack, so `corepack enable` works only on older Node.js releases.
@@ -135,7 +138,7 @@ follow the [deployment guide](docs/DEPLOYMENT.md).
 
 The demo opens **From BPM to Period** with a prediction and two recorded runs
 at 90 and 120 BPM. You can change factors, try other lessons, and reset the
-example through **My learning**. The **Demo data · separate portfolio** label
+example through **My learning**. The note **demo data only** at the foot of the page
 identifies this mode. Demo changes use separate browser storage from ordinary
 learner records.
 
@@ -148,10 +151,15 @@ forks.
 
 The portfolio saves your predictions, notes, inputs, and results in browser
 storage. It keeps up to 12 trials per lesson and 256 chart points per trial.
-**My learning** offers JSON export and clearing. Export is download-only;
-importing a portfolio is not supported. If saving fails, the app continues in
+**My learning** offers JSON export, import, and clearing. An import lists the
+lessons in the file and changes nothing until you confirm. A lesson that would
+replace different work of yours is not selected, and the version it replaces is
+kept in the browser. Answers you have not saved yet stay in the open
+tab, also after a reload. If saving fails, the app continues in
 memory and displays a notice. Export before leaving to keep that work. Open tabs
-stay in sync: when one tab saves, the others reload the record. If saved data
+stay in sync: when one tab saves, the others reload the record. If two tabs
+change the same lesson, the app keeps one version, stores the other as a copy,
+and says so. If saved data
 cannot be read, the app keeps a copy in the browser, says so, and starts a new
 portfolio; clearing local work removes that copy.
 
@@ -170,7 +178,8 @@ for processing details and interpretation limits.
 - This is a teaching notebook, with no accounts, course administration,
   automatic grading, or remote collaboration.
 - Audio estimates can be ambiguous or wrong. Pitch estimation is monophonic;
-  dBFS is not sound pressure level, and chord labels are hypotheses.
+  dBFS is not sound pressure level, and chord labels are hypotheses. The
+  [audio method](docs/LOCAL_AUDIO_METHOD.md) lists the measured error ranges.
 - Support for particular browser versions, codecs, and microphone devices has
   not been established.
 - Formal accessibility conformance and classroom effectiveness have not been

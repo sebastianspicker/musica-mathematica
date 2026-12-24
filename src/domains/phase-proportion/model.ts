@@ -41,7 +41,8 @@ export function normalizeCircularPhase(phaseCycles: number): number {
 export function circularPhaseDifference(fromCycles: number, toCycles: number): number {
   assertFinite("fromCycles", fromCycles);
   assertFinite("toCycles", toCycles);
-  return normalizeCircularPhase(toCycles - fromCycles + 0.5) - 0.5;
+  const difference = normalizeCircularPhase(toCycles - fromCycles + 0.5) - 0.5;
+  return Math.abs(difference) < EPSILON ? 0 : difference;
 }
 
 /** Returns a point's circular phase after an elapsed duration. */

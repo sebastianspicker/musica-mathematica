@@ -19,7 +19,7 @@ function lesson(
     predictionPrompt: "Predict.",
     experimentPrompt: "Experiment.",
     interpretationPrompt: "Interpret.",
-    transferPrompt: "Transfer.",
+    transferPrompt: "Transfer.", performPrompt: "Play.", suggestedChange: { factorId: "factor", value: 1 }, keyObservableIds: [],
     factors,
     claimIds: ["synthetic"],
     sourceIds: ["synthetic"],

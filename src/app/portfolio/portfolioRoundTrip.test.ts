@@ -10,8 +10,11 @@ import {
   setAttemptPrediction,
   updateAttempt,
 } from "../../learning/portfolio/aggregate";
-import { loadPortfolioDetailed, savePortfolioDetailed } from "../../learning/portfolio/repository";
-import type { StoragePort } from "../../learning/portfolio/schema";
+import { assessTrialComparison } from "../../learning/inquiry/comparison";
+import { readPortfolioFile } from "../../learning/portfolio/import";
+import { exportPortfolioJson, loadPortfolioDetailed, savePortfolioDetailed } from "../../learning/portfolio/repository";
+import { portfolioBackupStorageKey, portfolioStorageKey, type StoragePort } from "../../learning/portfolio/schema";
+import storedPortfolio from "./storedPortfolio.fixture.json";
 
 class MemoryStorage implements StoragePort {
   private readonly values = new Map<string, string>();
@@ -77,3 +80,38 @@ describe("portfolio persistence round trip", () => {
     },
   );
 });
+
+/** Written by the build of November 2026, before lessons changed their readings and runs named their recording. */
+describe("a portfolio stored by an earlier build", () => {
+  const raw = JSON.stringify(storedPortfolio);
+
+  it("opens, exports and imports without any loss or rewrite", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(portfolioStorageKey, raw);
+    const loaded = loadPortfolioDetailed(storage, curriculumRegistry);
+    expect(loaded).toMatchObject({ source: "v2", normalizationStatus: "unchanged", persistenceStatus: "not-needed", automaticPersistenceEnabled: true });
+    expect(loaded.notice).toBeUndefined();
+    expect(loaded.portfolio).toEqual(storedPortfolio);
+    expect(storage.getItem(portfolioStorageKey)).toBe(raw);
+    expect(storage.getItem(portfolioBackupStorageKey)).toBeNull();
+    expect(exportPortfolioJson(loaded.portfolio, curriculumRegistry)).toEqual({ json: raw, lessons: 3, runs: 5 });
+    expect(readPortfolioFile(raw, curriculumRegistry, "2026-12-24T10:00:00.000Z")).toMatchObject({ status: "ready", issues: [] });
+  });
+
+  it("keeps its ensemble runs, which cannot be compared with a new one", () => {
+    const lesson = curriculumRegistry.lessonById("ensemble-dynamics", "lock-in-and-order")!;
+    const stored = loadedAttempt(raw, "ensemble-dynamics:lock-in-and-order");
+    expect(stored.trials).toHaveLength(2);
+    const factors = { ...defaultFactorsFor(lesson), couplingStrength: 1.5 };
+    const run = createTrialSnapshot({ lesson, runIndex: 2, factors, evaluation: curriculumRegistry.evaluatorFor(lesson.domainId, lesson.id)(factors), note: "", recordedAt: "2026-12-24T10:00:00.000Z" });
+    expect(assessTrialComparison(lesson, [...stored.trials, run])).toMatchObject({ valid: false, reason: "These runs come from different versions of this lesson. Record two new runs to compare." });
+  });
+});
+
+function loadedAttempt(raw: string, key: string) {
+  const storage = new MemoryStorage();
+  storage.setItem(portfolioStorageKey, raw);
+  const attempt = loadPortfolioDetailed(storage, curriculumRegistry).portfolio.attempts[key];
+  if (!attempt) throw new Error(`Missing ${key}.`);
+  return attempt;
+}

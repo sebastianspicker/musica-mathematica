@@ -18,7 +18,9 @@ const endpointCases = curriculumRegistry.catalog.flatMap((domain) =>
 
 describe("advertised numeric lesson endpoints", () => {
   it("covers both endpoints of every numeric lesson control", () => {
-    expect(endpointCases).toHaveLength(140);
+    const numeric = curriculumRegistry.catalog.flatMap((domain) => domain.lessons.flatMap((lesson) => lesson.factors.filter((factor) => factor.kind === "number")));
+    expect(numeric.length).toBeGreaterThan(0);
+    expect(endpointCases).toHaveLength(numeric.length * 2);
   });
 
   it.each(endpointCases)(

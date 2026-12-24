@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AnalysisWorkerMessage } from "../protocol/messages";
-import { prepareMicrophoneAnalysisPipeline } from "./workerClient";
+import type { AudioSelectionSummary } from "../analysis/analysis";
+import { analyzeSelectionInWorker, prepareMicrophoneAnalysisPipeline } from "./workerClient";
 
 class WorkerHarness {
   onmessage: ((event: MessageEvent<AnalysisWorkerMessage>) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
+  onmessageerror: (() => void) | null = null;
   readonly postMessage = vi.fn();
   readonly terminate = vi.fn();
 
@@ -23,11 +25,14 @@ class PortHarness {
 
 class NodeHarness {
   static instances: NodeHarness[] = [];
+  readonly options: AudioWorkletNodeOptions | undefined;
   readonly port = new PortHarness();
   readonly connect = vi.fn((next: unknown) => next);
   readonly disconnect = vi.fn();
+  onprocessorerror: (() => void) | null = null;
 
-  constructor() {
+  constructor(...nodeArguments: unknown[]) {
+    this.options = nodeArguments[2] as AudioWorkletNodeOptions | undefined;
     NodeHarness.instances.push(this);
   }
 }
@@ -56,7 +61,7 @@ function options(worker: WorkerHarness, overrides: Record<string, unknown> = {})
   return {
     workletModuleUrl: "/capture.js",
     workerFactory: () => worker as unknown as Worker,
-    onResult: vi.fn(),
+    onPreview: vi.fn(),
     ...overrides,
   };
 }
@@ -115,8 +120,8 @@ describe("microphone analysis pipeline lifecycle", () => {
   it("posts stop after attachment, stops tracks immediately, and resolves the worker's final response", async () => {
     const context = contextWith();
     const worker = new WorkerHarness();
-    const onResult = vi.fn();
-    const prepared = prepareMicrophoneAnalysisPipeline(context, options(worker, { onResult }));
+    const onPreview = vi.fn();
+    const prepared = prepareMicrophoneAnalysisPipeline(context, options(worker, { onPreview }));
     const { stream, stop } = streamWithStop();
     const pipeline = await prepared.connect(stream);
     const captureNode = NodeHarness.instances.at(-1);
@@ -131,14 +136,13 @@ describe("microphone analysis pipeline lifecycle", () => {
 
     worker.emit({
       type: "analysis-complete",
-      result: null,
-      temporal: { onsetTimesSeconds: [], tempoHypotheses: [], meterHypotheses: [] },
+      summary: null,
       queue: { accepted: true, staleFrames: 0, sequenceGaps: 0 },
     });
 
-    await expect(completion).resolves.toMatchObject({ result: null });
+    await expect(completion).resolves.toMatchObject({ summary: null });
     expect(worker.terminate).toHaveBeenCalledOnce();
-    expect(onResult).not.toHaveBeenCalled();
+    expect(onPreview).not.toHaveBeenCalled();
   });
 
   it("aborts and reports a final-response timeout after the one bounded wait", async () => {
@@ -175,5 +179,95 @@ describe("microphone analysis pipeline lifecycle", () => {
     expect(stop).toHaveBeenCalledOnce();
     expect(worker.terminate).toHaveBeenCalledOnce();
     expect(onError).toHaveBeenCalledWith("worker crashed");
+  });
+
+  it("asks the browser to mix every input channel down to one", async () => {
+    const prepared = prepareMicrophoneAnalysisPipeline(contextWith(), options(new WorkerHarness()));
+    await prepared.connect(streamWithStop().stream);
+    expect(NodeHarness.instances.at(-1)?.options).toMatchObject({ channelCount: 1, channelCountMode: "explicit" });
+  });
+
+  it.each([
+    ["an unreadable worker message", (worker: WorkerHarness) => worker.onmessageerror?.()],
+    ["a failed capture processor", () => NodeHarness.instances.at(-1)?.onprocessorerror?.()],
+    ["an analysis error", (worker: WorkerHarness) => worker.emit({ type: "analysis-error", message: "bad frame" })],
+  ])("tears everything down after %s", async (_, failWith) => {
+    const worker = new WorkerHarness();
+    const onError = vi.fn();
+    const prepared = prepareMicrophoneAnalysisPipeline(contextWith(), options(worker, { onError }));
+    const { stream, stop } = streamWithStop();
+    await prepared.connect(stream);
+
+    failWith(worker);
+
+    expect(stop).toHaveBeenCalledOnce();
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(onError).toHaveBeenCalledOnce();
+  });
+});
+
+describe("file selection in a worker", () => {
+  function start(overrides: Partial<Parameters<typeof analyzeSelectionInWorker>[2]> = {}) {
+    const worker = new WorkerHarness();
+    const samples = new Float32Array(4_096);
+    const result = analyzeSelectionInWorker(samples, 44_100, { workerFactory: () => worker as unknown as Worker, ...overrides });
+    return { result, samples, worker };
+  }
+
+  it("transfers the samples and resolves with the summary for its own request", async () => {
+    const { result, samples, worker } = start();
+    const [message, transferred] = worker.postMessage.mock.calls[0] as [{ requestId: string }, unknown[]];
+    expect(transferred).toEqual([samples.buffer]);
+    const summary = { frameCount: 3 } as AudioSelectionSummary;
+    worker.emit({ type: "selection-result", requestId: "another", result: {} as AudioSelectionSummary });
+    expect(worker.terminate).not.toHaveBeenCalled();
+    worker.emit({ type: "selection-result", requestId: message.requestId, result: summary });
+    await expect(result).resolves.toBe(summary);
+    expect(worker.terminate).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["a worker failure", (worker: WorkerHarness) => worker.fail("out of memory"), "out of memory"],
+    ["an unreadable message", (worker: WorkerHarness) => worker.onmessageerror?.(), "could not be read"],
+    ["an analysis error", (worker: WorkerHarness) => worker.emit({ type: "analysis-error", requestId: "bounded-selection", message: "bad range" }), "bad range"],
+  ])("rejects and ends the worker after %s", async (_, failWith, message) => {
+    const { result, worker } = start();
+    failWith(worker);
+    await expect(result).rejects.toThrow(message);
+    expect(worker.terminate).toHaveBeenCalledOnce();
+  });
+
+  it("ends the worker when the learner cancels, before or during the analysis", async () => {
+    const controller = new AbortController();
+    const running = start({ signal: controller.signal });
+    controller.abort();
+    await expect(running.result).rejects.toMatchObject({ name: "AbortError" });
+    expect(running.worker.terminate).toHaveBeenCalledOnce();
+
+    const late = start({ signal: controller.signal });
+    await expect(late.result).rejects.toMatchObject({ name: "AbortError" });
+    expect(late.worker.postMessage).not.toHaveBeenCalled();
+    expect(late.worker.terminate).toHaveBeenCalledOnce();
+  });
+
+  it("ends the worker when the samples cannot be sent", async () => {
+    const worker = new WorkerHarness();
+    worker.postMessage.mockImplementation(() => { throw new Error("cannot be cloned"); });
+    await expect(analyzeSelectionInWorker(new Float32Array(4_096), 44_100, { workerFactory: () => worker as unknown as Worker })).rejects.toThrow("cannot be cloned");
+    expect(worker.terminate).toHaveBeenCalledOnce();
+  });
+
+  it("gives up after a minute and leaves no timer behind", async () => {
+    vi.useFakeTimers();
+    const { result, worker } = start();
+    const rejection = expect(result).rejects.toThrow("took too long");
+    await vi.advanceTimersByTimeAsync(60_000);
+    await rejection;
+    expect(worker.terminate).toHaveBeenCalledOnce();
+
+    const finished = start();
+    finished.worker.emit({ type: "selection-result", requestId: "bounded-selection", result: {} as AudioSelectionSummary });
+    await finished.result;
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

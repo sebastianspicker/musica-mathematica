@@ -1,40 +1,62 @@
-import type { ReactElement } from "react";
+import type { MouseEvent, ReactElement } from "react";
 import type { DomainDefinition, LessonDefinition } from "../../curriculum/contracts";
+import { lessonStages, type LessonStage } from "../../learning/stages";
+import { DomainGlyph } from "../DomainGlyph";
 
 export type CurriculumRailProps = Readonly<{
   domains: readonly DomainDefinition[];
-  activeDomainId: string;
-  activeLessonId: string;
+  activeLesson: LessonDefinition;
   lessonHref: (lesson: LessonDefinition) => string;
-  lessonProgress: (lesson: LessonDefinition) => string | undefined;
+  /** Stage of a lesson with work in it; undefined when it has not been started. */
+  lessonStage: (lesson: LessonDefinition) => LessonStage | undefined;
   onNavigate: (lesson: LessonDefinition) => void;
 }>;
 
-const movementNumerals = ["I", "II", "III"] as const;
+/** All 24 lessons as eight rows of three. */
+export function CurriculumRail({ domains, activeLesson, lessonHref, lessonStage, onNavigate }: CurriculumRailProps): ReactElement {
+  return (
+    <nav aria-label="Lessons by domain" className="mm-index">
+      <ol>
+        {domains.map((domain) => (
+          <li className="mm-index__domain" key={domain.id}>
+            <div className="mm-index__head">
+              <span className="mm-index__number">{domain.number}</span>
+              <div><h3>{domain.title}</h3><p>{domain.description}</p></div>
+              <DomainGlyph domainId={domain.id} />
+            </div>
+            <ol className="mm-index__lessons">
+              {domain.lessons.map((lesson) => (
+                <li key={lesson.id}>
+                  <a aria-current={lesson === activeLesson ? "page" : undefined} className="mm-index__lesson" href={lessonHref(lesson)} onClick={(event) => { if (isPlainClick(event)) onNavigate(lesson); }}>
+                    <span className="mm-index__level">{lesson.level}</span>
+                    <span className="mm-index__title">{lesson.title}</span>
+                    <StageProgress stage={lessonStage(lesson)} />
+                  </a>
+                </li>
+              ))}
+            </ol>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
 
-/** The catalog reads like an edition's contents: domains as numbered books, lessons as movements. */
-export function CurriculumRail(props: CurriculumRailProps): ReactElement {
-  return <nav className="mm-curriculum-rail" aria-label="Mathematical music curriculum">
-    <p className="mm-curriculum-rail__count">{props.domains.length} domains · {props.domains.reduce((count, domain) => count + domain.lessons.length, 0)} lessons</p>
-    <ol className="mm-curriculum-rail__domains">
-      {props.domains.map((domain) => <li className="mm-curriculum-rail__domain" key={domain.id}>
-        <h3><span className="mm-figure">{String(domain.number).padStart(2, "0")}</span>{domain.title}</h3>
-        <p>{domain.description}</p>
-        <ol className="mm-curriculum-rail__lessons">
-          {domain.lessons.map((lesson) => {
-            const active = domain.id === props.activeDomainId && lesson.id === props.activeLessonId;
-            const progress = props.lessonProgress(lesson);
-            return <li key={lesson.id}>
-              <a className="mm-curriculum-rail__lesson" href={props.lessonHref(lesson)} aria-current={active ? "page" : undefined} onClick={() => props.onNavigate(lesson)}>
-                <span className="mm-curriculum-rail__numeral" aria-hidden="true">{movementNumerals[lesson.number - 1] ?? lesson.number}</span>
-                <span className="mm-curriculum-rail__lesson-body"><span className="mm-curriculum-rail__lesson-tag">{lesson.level}</span><span className="mm-curriculum-rail__title">{lesson.title}</span></span>
-                <span className="mm-curriculum-rail__leader" aria-hidden="true" />
-                <span className="mm-curriculum-rail__lesson-progress" aria-label={progress ? `Inquiry stage ${progress}` : "Not started"}>{progress ?? "Start"}</span>
-              </a>
-            </li>;
-          })}
-        </ol>
-      </li>)}
-    </ol>
-  </nav>;
+/** A click that opens a new tab or window leaves this page as it is. */
+export function isPlainClick(event: MouseEvent): boolean {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
+/** Progress in words, with eight squares for a quick look. */
+export function StageProgress({ stage }: Readonly<{ stage: LessonStage | undefined }>): ReactElement {
+  if (!stage) return <span className="mm-progress">Not started</span>;
+  const done = lessonStages.indexOf(stage) + 1;
+  return (
+    <span className="mm-progress">
+      <svg aria-hidden="true" className="mm-progress__squares" focusable="false" viewBox="0 0 95 11">
+        {lessonStages.map((item, index) => <rect className={index < done ? undefined : "mm-progress__open"} height="9" key={item} width="9" x={index * 12 + 1} y="1" />)}
+      </svg>
+      {stage === "debrief" ? "Done" : `Stage ${done} of ${lessonStages.length}`}
+    </span>
+  );
 }

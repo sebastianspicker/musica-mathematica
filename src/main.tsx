@@ -15,14 +15,12 @@ if (!rootElement) {
 
 const demoMode = import.meta.env.VITE_DEMO_MODE === "true";
 
+const storage = demoMode ? createDemoStorage(curriculumRegistry) : browserStorage();
+
 createRoot(rootElement).render(
   <StrictMode>
-    <RootErrorBoundary storage={demoMode ? undefined : browserStorage()}>
-      <App
-        curriculum={curriculumRegistry}
-        demoMode={demoMode}
-        storageFactory={demoMode ? () => createDemoStorage(curriculumRegistry) : undefined}
-      />
+    <RootErrorBoundary demoMode={demoMode} storage={storage}>
+      <App curriculum={curriculumRegistry} demoMode={demoMode} storageFactory={() => storage} />
     </RootErrorBoundary>
   </StrictMode>,
 );

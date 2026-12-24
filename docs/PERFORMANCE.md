@@ -12,9 +12,13 @@ production browser responsiveness.
 ## Ensemble simulation
 
 The workload simulates eight seconds with 16 oscillators at 180 BPM, tempo
-spread 24 BPM, peer and click strengths 3, delay 180 ms, jitter 60 ms,
-all-to-all topology, and dense-rhythm texture. Each run uses five warmups and
-21 measured repetitions. Median is sorted sample 11; p95 is sample 20.
+spread 24 BPM, peer and click strengths 3, delay 180 ms, jitter 60 ms, and
+all-to-all topology. Each run uses five warmups and 21 measured repetitions.
+Median is sorted sample 11; p95 is sample 20.
+
+The table was measured on an earlier ensemble model, inside Vitest and with a
+dense-rhythm texture setting that the current model does not have. Do not
+compare these times with runs of the current model.
 
 | Implementation | Median (ms) | p95 (ms) |
 | --- | ---: | ---: |
@@ -22,16 +26,8 @@ all-to-all topology, and dense-rhythm texture. Each run uses five warmups and
 | After, first repeat | 31.73 | 34.93 |
 | After, second repeat | 37.35 | 45.82 |
 
-The two repeats had lower median and p95 times, with noticeable variation
-between runs. Edge order, integration steps, jitter, and delayed-state
-selection stayed the same. The
-[equivalence test](../src/domains/ensemble-dynamics/ensembleEquivalence.test.ts)
-compares five complete simulations against the earlier edge-filtering and
-linear-history algorithms from revision `0d8dfe3`. Both run on the same runtime
-and must match exactly, including every trace point and metric. This avoids
-assuming that floating-point results have identical bytes across platforms.
-Shared initialization, mathematical helpers, metrics, and expanded input bounds
-are covered by separate model tests.
+The two repeats had lower median and p95 times than the earlier code, with
+noticeable variation between runs.
 
 Run the current workload with:
 
@@ -39,10 +35,9 @@ Run the current workload with:
 node benchmarks/ensemble.mjs
 ```
 
-The script loads `src/domains/ensemble-dynamics/config.ts` and `model.ts`. The
-table was measured inside Vitest. The standalone script uses the same
-workload, but its times are not directly comparable with that table. Use one
-harness consistently when measuring a change.
+The script loads `src/domains/ensemble-dynamics/config.ts` and `model.ts`.
+Correctness is covered by
+[model.test.ts](../src/domains/ensemble-dynamics/model.test.ts).
 
 ## FFT and selection transfer
 
@@ -80,7 +75,8 @@ trials. It used Chromium 153.0.8010.12 at 1440 × 1000, with React development
 StrictMode and Profiler enabled. Each of five repeats had two seconds of
 warmup followed by five measured seconds. Vite file watching was disabled to
 prevent refreshes during measurement. Counts include StrictMode's duplicate
-renders.
+renders. The first two columns are earlier measurements of the chart that the
+lesson drawings replaced.
 
 | Measurement per five-second sample | Before | After |
 | --- | ---: | ---: |
@@ -96,6 +92,22 @@ work. Median time per commit increased, so these results do not show faster
 individual commits. Development timings vary and should be read separately
 from production browser measurements.
 
+The current player was measured on 24 December 2026 with the same workload, in a
+Chromium 159.0.8154.112 headless shell running as a single process, so compare the
+counts and not the times:
+
+| Measurement per five-second sample | Current |
+| --- | ---: |
+| React commits | 300 |
+| Lesson drawings | 0 |
+| Mean total React render time (ms) | 47.6 |
+| Median total React render time (ms) | 47.2 |
+| Per-commit median / p95 (ms) | 0.10 / 0.70 |
+
+The moving line follows every animation frame, so there are about 60 commits per
+second. Each one renders only that line; the clock beside the buttons renders ten
+times per second.
+
 Run the current measurement with:
 
 ```sh
@@ -103,8 +115,7 @@ pnpm exec playwright install chromium
 node benchmarks/workbench.mjs current
 ```
 
-The script uses local port 5193, opens the collapsed **Explore the model, charts
-and playback** section first, and writes raw samples to
-`/tmp/mm-workbench-current.json`. Its profiling code lives in the typed fixture
+The script uses local port 5193, prints a summary, and writes raw samples to
+`mm-workbench-current.json` in the system temporary directory. Its profiling code lives in the typed fixture
 `benchmarks/workbenchProfileMain.tsx`, which runs only in the benchmark and is
 not included in product builds.

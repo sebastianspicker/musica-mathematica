@@ -1,11 +1,9 @@
-/* Import order is dependency-sensitive: tokens first, media overrides last. */
+/* Order matters: tokens first, then parts, then the modes that override them. */
 
 @import "./fonts.css";
 @import "./tokens.css";
 @import "./base.css";
-@import "./shell.css";
-@import "./score.css";
-@import "./runs.css";
-@import "./evidence.css";
-@import "./figure.css";
-@import "./media.css";
+@import "./frame.css";
+@import "./lesson.css";
+@import "./figures.css";
+@import "./modes.css";

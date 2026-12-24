@@ -13,6 +13,8 @@ describe("equation typesetting", () => {
     ["P(X_(t+1)=j | X_t=i) = P_ij", "P(X_{t + 1} = j | X_{t} = i) = P_{ij}"],
     ["d_i = observed_i - reference_i", "d_{i} = observed_{i} − reference_{i}"],
     ["L = lcm(p, q) = |pq| / gcd(p, q)", "L = lcm(p, q) = |pq| / gcd(p, q)"],
+    ["|a_i-b_(sigma(i))|_12", "|a_{i} − b_{σ(i)}|_{12}"],
+    ["2^(n/(m+1))", "2^{n/(m + 1)}"],
   ])("sets %s", (source, expected) => {
     expect(flatten(typesetEquation(source))).toBe(expected);
   });

@@ -2,6 +2,70 @@
 
 User-visible changes are listed here by release.
 
+## Unreleased
+
+### Added
+
+- Every lesson draws its own model: beats on a time line, a pattern on a circle,
+  steps on a ruler, a chord graph, spectra, and more. Both runs share one scale,
+  and what changed is red. Before, all lessons shared one line chart.
+- Sound for every lesson that has something to hear, computed from the same
+  settings as the drawing. It is off until you turn it on. Before, every lesson
+  played one click per second whatever its tempo.
+- Portfolio import. The app lists the lessons in a file and changes nothing until
+  you confirm. A version that is replaced is kept in the browser.
+- **Record another run** and **Remove Run B** after a comparison or a mistake.
+- Unfinished answers survive a reload and a visit to another lesson.
+- A record of a finished lesson can be printed.
+- A new mark, browser icon, and link preview image.
+- The microphone panel shows the time left and can end a capture early or cancel it.
+
+### Changed
+
+- New design: black on white with one red for what changed and its effect, Archivo
+  as the only interface typeface, and a dark version that follows the system. It
+  replaces the "engraved score" design. Source Serif sets equations only, and
+  IBM Plex Mono is removed.
+- The drawing is visible from the experiment on, no longer inside a closed section.
+- Presentation mode is **Present** in the header. It fits one stage to the screen,
+  leaves out what belongs to one learner, survives a reload, and ends with Escape.
+- Restarting a lesson and clearing local work ask inside the page.
+- Number fields accept a decimal comma and refuse values between two steps.
+- Runs are comparable only when they come from the same lesson version and, for
+  recorded sound, from the same recording. A new threshold no longer needs a new
+  analysis.
+- The built app ships a stricter Content Security Policy without network access.
+- "Meter" is now "Metre" in titles and texts.
+- The supported Node range is `^22.13.0 || >=24`. Node 20 is dropped, because
+  pnpm 11.6.0 needs Node 22.13 or later.
+
+### Fixed
+
+- Ensemble lessons: readings average seconds 4 to 8 instead of one final moment,
+  delays between two steps are interpolated, and delay variation has one documented
+  effect. The texture setting is gone; older runs keep it.
+- Temperaments and Commas: the beat rate belongs to the first shared partials of the
+  chosen ratio.
+- Autocorrelation, Spectrum, and Metre reports ties and all candidates. Metre scores are
+  0 at chance.
+- Tonnetz and Voice-Leading: the chord graph and the voice movement are computed from the
+  six chords, and equal alternatives are counted.
+- Chord Hypotheses scores real chord templates, for the model and for recorded sound.
+- Provenance and Uncertainty uses Student's t for its interval.
+- Audio analysis: onsets, tempo, metre, pitch, chords, and silence were checked against
+  known signals and corrected. A microphone result describes the whole capture, not
+  its last frame. Brightness leaves out near-silent frames. Steady tones and noise get
+  no tempo, and two notes are not named as a chord. The lesson cannot play into its
+  own recording.
+- Work is no longer lost when another tab saves or clears, when the browser's storage
+  is full, or when a stored record holds one unreadable run. When two tabs change the
+  same lesson, one version stays and the other is kept as a copy.
+- Anything a stored record or an imported file holds that this version cannot open is
+  reported, and the original is kept.
+- A thinned trace keeps the end points of each of its lines.
+- An export keeps its address until the browser has read the file.
+- A refused number no longer moves the button that is being pressed.
+
 ## 2026-12-07
 
 - Archived. The repository is no longer maintained; see ARCHIVE.md.

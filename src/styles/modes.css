@@ -1,0 +1,181 @@
+/* Narrow pages, the projector view, print and system settings. */
+
+/* ---------- stages move to the top ---------- */
+
+@media (max-width: 1099px) {
+  .mm-stage-rail, .mm-workbench { grid-column: 1 / -1; }
+  .mm-stage-rail ol { position: static; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); border-bottom: var(--mm-rule) solid var(--mm-ink); }
+  .mm-stage-rail__stage, .mm-stage-rail__stage--current { flex-direction: column; gap: var(--mm-s1); padding: var(--mm-s2) var(--mm-s1); border-bottom: 0; }
+  .mm-stage-rail__stage .mm-stage-rail__number, .mm-stage-rail__stage--current .mm-stage-rail__number { font-size: 2.5rem; line-height: 0.9; }
+  .mm-stage-rail__stage .mm-stage-rail__label, .mm-stage-rail__stage--current .mm-stage-rail__label { font-size: var(--mm-t-small); }
+  .mm-lesson-head__formula { font-size: 1.375rem; }
+  .mm-work--debrief .mm-run-table__key .mm-value small { display: block; }
+  .mm-index__head { grid-column: 1 / -1; }
+  .mm-index__lessons { grid-column: 1 / -1; }
+}
+
+/* ---------- one column ---------- */
+
+@media (max-width: 899px) {
+  .mm-work__figure, .mm-work__control, .mm-work__readings,
+  .mm-work--debrief .mm-work__figure, .mm-work--debrief .mm-work__control, .mm-work--debrief .mm-work__readings,
+  .mm-split__text, .mm-split__figure,
+  .mm-stage-head + .mm-split .mm-split__text, .mm-stage-head + .mm-split .mm-split__figure { grid-column: 1 / -1; grid-row: auto; }
+  .mm-stage-head h2, .mm-stage-head p, .mm-prediction h3, .mm-prediction p, .mm-limit h2, .mm-limit p { grid-column: 1 / -1; }
+}
+
+@media (max-width: 699px) {
+  .mm-masthead { padding-top: var(--mm-s3); }
+  .mm-masthead nav { justify-content: space-between; width: 100%; }
+  .mm-brand { font-size: 1.25rem; }
+  .mm-mark { width: 2rem; height: 2rem; }
+
+  /* Eight numbers in a row; only the current stage shows its name, below them. */
+  .mm-stage-rail ol { position: relative; margin-bottom: 1.875rem; }
+  .mm-stage-rail__stage, .mm-stage-rail__stage--current { align-items: center; }
+  .mm-stage-rail__stage .mm-stage-rail__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .mm-stage-rail__stage--current .mm-stage-rail__label { top: calc(100% + 3px); left: 0; width: auto; height: auto; clip-path: none; font-size: var(--mm-t-body); color: var(--mm-ink); white-space: nowrap; }
+
+  .mm-lesson-head { row-gap: var(--mm-s3); }
+  .mm-lesson-head__identity, .mm-lesson-head__equation { grid-column: 1 / -1; }
+  .mm-lesson-head--poster .mm-lesson-head__identity { row-gap: var(--mm-s3); }
+  .mm-lesson-head--poster .mm-lesson-head__question, .mm-lesson-head--poster .mm-lesson-head__place { grid-column: 1 / -1; grid-row: auto; }
+  /* Read at the first two stages; from the experiment on the drawing and its control need the room. */
+  .mm-workbench:not(.mm-workbench--orient, .mm-workbench--predict) :is(.mm-lesson-head__question, .mm-lesson-head__place, .mm-lesson-head__equation p + p) { display: none; }
+
+  .mm-primary-action, .mm-actions .mm-secondary-action { width: 100%; }
+  .mm-transport__row { gap: var(--mm-s1) var(--mm-s3); }
+  .mm-transport button { padding: var(--mm-s2) var(--mm-s3); }
+  .mm-transport button + button .mm-icon { display: none; }
+  .mm-change__values { font-size: 4rem; }
+  .mm-change__values--words { font-size: var(--mm-t-head); }
+  .mm-run-table thead th:first-child { width: 30%; }
+  .mm-run-table tbody th { font-size: var(--mm-t-small); overflow-wrap: break-word; }
+  .mm-value small { font-size: var(--mm-t-small); }
+  .mm-run-table__key .mm-value small { display: block; }
+  .mm-run-table__key .mm-value--words { font-size: var(--mm-t-body); }
+  .mm-evidence__claim, .mm-evidence__claim dl div { grid-template-columns: minmax(0, 1fr); }
+
+  .mm-index__number { font-size: 3.5rem; }
+  .mm-index__lessons { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .mm-index__lesson { flex-flow: row wrap; align-items: baseline; justify-content: space-between; padding: var(--mm-s2) 0; }
+  .mm-index__level { width: 100%; }
+  .mm-index__lesson .mm-progress { margin: 0; }
+  .mm-records li, .mm-import__row { grid-template-columns: minmax(0, 1fr); }
+  .mm-records p { grid-row: auto; }
+}
+
+/* ---------- projector ---------- */
+
+@media (max-width: 1099px) {
+  .mm-masthead__present { display: none; }
+}
+
+@media screen and (min-width: 1100px) {
+  /* Sizes follow the width of the window, so that a projector shows the same page at any resolution. */
+  .mm-app--presentation {
+    --mm-t-small: 1.05vw;
+    --mm-t-body: 1.15vw;
+    --mm-t-lead: 1.3vw;
+    --mm-t-head: 1.9vw;
+    --mm-t-title: 2.5vw;
+    --mm-t-value: 3.1vw;
+    --mm-t-poster: 9vw;
+    --mm-head-height: 6.6vw;
+    --mm-s1: 0.21vw;
+    --mm-s2: 0.42vw;
+    --mm-s3: 0.63vw;
+    --mm-s4: 0.83vw;
+    --mm-s5: 1.25vw;
+    --mm-s6: 1.67vw;
+    --mm-s7: 2.5vw;
+    --mm-target: max(2.25rem, 2.3vw);
+    max-width: none;
+    font-size: var(--mm-t-body);
+  }
+
+  .mm-app--presentation .mm-masthead { position: absolute; top: 0; right: var(--mm-margin); z-index: 1; border: 0; }
+  .mm-app--presentation .mm-page { position: relative; display: block; }
+  .mm-app--presentation .mm-stage-rail { position: absolute; top: 0; left: 0; }
+  .mm-app--presentation .mm-stage-rail__stage:not(.mm-stage-rail__stage--current) { display: none; }
+  .mm-app--presentation .mm-stage-rail__stage--current { flex-direction: row; align-items: center; gap: 1vw; width: 16vw; height: var(--mm-head-height); padding: 0 1.2vw; }
+  .mm-app--presentation .mm-stage-rail__stage--current .mm-stage-rail__number { min-width: 0; font-size: 5.6vw; }
+  .mm-app--presentation .mm-lesson-head { align-items: center; min-height: var(--mm-head-height); padding: 0.5vw 12vw 0.5vw 18vw; border-bottom: var(--mm-rule-heavy) solid var(--mm-ink); }
+  .mm-app--presentation .mm-lesson-head__formula { font-size: 1.6vw; }
+  .mm-app--presentation .mm-lesson-head--poster { padding: calc(var(--mm-head-height) + 1.5vw) 0 1.5vw; }
+  .mm-app--presentation .mm-lesson-head--poster .mm-lesson-head__question { font-size: 2.6vw; }
+
+  /* What belongs to one learner, repeats the drawing, or can only be read up close stays off the wall. */
+  .mm-app--presentation .mm-brand,
+  .mm-app--presentation .mm-foot,
+  .mm-app--presentation .mm-lesson-foot,
+  .mm-app--presentation .mm-lesson-head:not(.mm-lesson-head--poster) :is(.mm-lesson-head__question, .mm-lesson-head__place),
+  .mm-app--presentation .mm-lesson-head__equation p + p,
+  .mm-app--presentation .mm-stage-head h2,
+  .mm-app--presentation .mm-prediction,
+  .mm-app--presentation .mm-work__run,
+  .mm-app--presentation .mm-factor:not(.mm-factor--main, .mm-factor--changed, :has(:invalid)),
+  .mm-app--presentation .mm-factor-inspector details:not(:has(:invalid, .mm-factor--changed)),
+  .mm-app--presentation .mm-factor > p,
+  .mm-app--presentation .mm-note,
+  .mm-app--presentation .mm-notes,
+  .mm-app--presentation .mm-record,
+  .mm-app--presentation .mm-evidence,
+  .mm-app--presentation .mm-small:not(.mm-small--blocks),
+  .mm-app--presentation .mm-transport__text,
+  .mm-app--presentation .mm-work .mm-text-action:not(.mm-small--blocks + .mm-text-action),
+  .mm-app--presentation .mm-work__readings details,
+  .mm-app--presentation .mm-run-table__setting,
+  .mm-app--presentation .mm-run-table__run span,
+  .mm-app--presentation .mm-work--debrief .mm-actions button + button,
+  .mm-app--presentation tbody tr:not(.mm-run-table__key),
+  .mm-app--presentation .mm-value.mm-changed:has(+ .mm-value__change) small { display: none; }
+
+  .mm-app--presentation .mm-stage-head { padding: 0.5vw 0; }
+  .mm-app--presentation .mm-stage-head p { grid-column: 1 / -1; max-width: none; }
+  .mm-app--presentation :is(.mm-work, .mm-work--wide) { grid-template-rows: auto auto 1fr; row-gap: 0.8vw; }
+  .mm-app--presentation .mm-work .mm-work__figure { grid-column: 1 / 8; grid-row: 2 / span 2; }
+  .mm-app--presentation .mm-work .mm-work__readings { grid-column: 8 / -1; grid-row: 2; }
+  .mm-app--presentation .mm-work .mm-work__control { grid-column: 8 / -1; grid-row: 3; }
+  .mm-app--presentation .mm-work > .mm-change { grid-row: 1; padding-top: 0.4vw; }
+  .mm-app--presentation .mm-change__values { font-size: 4.4vw; }
+  .mm-app--presentation .mm-change__values--words { font-size: var(--mm-t-title); }
+  .mm-app--presentation .mm-run-table__key .mm-value small { display: block; font-size: var(--mm-t-small); line-height: 1.45; }
+  .mm-app--presentation .mm-run-table__key :is(.mm-value--name, .mm-value--words) { font-size: var(--mm-t-lead); font-stretch: 100%; line-height: 1.25; white-space: normal; }
+  .mm-app--presentation .mm-run-table tbody th { font-size: var(--mm-t-small); }
+  .mm-app--presentation .mm-factor--main .mm-stepper input[type="text"] { font-size: 3.2vw; }
+  .mm-app--presentation .mm-transport { display: flex; flex-wrap: wrap; gap: 0 1.5vw; margin-top: 0.6vw; padding-top: 0.6vw; }
+  .mm-app--presentation .mm-transport__row + .mm-transport__row { margin: 0; }
+  .mm-app--presentation .mm-transport__time { margin: 0; }
+  .mm-app--presentation .mm-limit { margin-top: 0.8vw; padding: 0.6vw 0; }
+  .mm-app--presentation .mm-limit h2 { grid-column: 1 / 3; }
+  .mm-app--presentation .mm-limit p { grid-column: 3 / -1; max-width: none; }
+  .mm-app--presentation .mm-primary-action { min-height: var(--mm-target); font-size: inherit; }
+  .mm-app--presentation .mm-work .mm-actions { gap: 0.5vw; }
+  .mm-app--presentation .mm-work textarea { height: 7vw; }
+
+  /* The drawing makes its plots lower until it fits here, so that the controls stay on the screen; its text keeps its size. */
+  .mm-app--presentation .mm-workbench--orient .mm-figure { max-height: max(15vw, calc(100vh - 39vw)); }
+  .mm-app--presentation .mm-figure { max-height: calc(100vh - 21.5vw); }
+  .mm-app--presentation .mm-work .mm-change ~ .mm-work__figure .mm-figure { max-height: calc(100vh - 27vw); }
+}
+
+/* ---------- print: a record on paper ---------- */
+
+@media print {
+  .mm-masthead nav, .mm-message, .mm-stage-rail, .mm-transport, .mm-transport__text, .mm-factor-inspector, .mm-note, .mm-actions, .mm-lesson-foot, .mm-foot, .mm-work__run, dialog, summary, button { display: none; }
+  .mm-app { max-width: none; padding: 0; }
+  .mm-page, .mm-work { display: block; }
+  .mm-work > * { margin-top: var(--mm-s4); }
+  details::details-content { display: block; content-visibility: visible; }
+  textarea { border: 0; padding: 0; }
+  .mm-figure, tr, .mm-evidence__claim, .mm-record > div { break-inside: avoid; }
+  .mm-evidence__sources a::after { content: " " attr(href); font-weight: 400; overflow-wrap: anywhere; }
+}
+
+@media (forced-colors: active) {
+  .mm-primary-action, .mm-stage-rail__stage--current, .mm-index__lesson[aria-current="page"] { border: 3px solid Highlight; }
+  .mm-changed, .mm-value__change { color: Highlight; }
+  .mm-value__change--none { color: CanvasText; }
+  .mm-mark__onsets, .mm-progress__squares { fill: CanvasText; }
+}

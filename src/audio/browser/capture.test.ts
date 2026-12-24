@@ -17,9 +17,27 @@ describe("browser audio capture boundary", () => {
       startSeconds: 2,
       endSeconds: 32,
     });
+    expect(() => { validateAnalysisRange({ startSeconds: 3, endSeconds: 4 }, 3); }).toThrowError("The audio is 3.0 s long");
     expect(() => { validateAnalysisRange({ startSeconds: 0, endSeconds: 30.01 }, 40); }).toThrowError(AudioInputError);
     expect(() => { validateAudioFile({ type: "text/plain", size: 100 }); }).toThrowError(AudioInputError);
     expect(() => { validateAudioFile({ type: "audio/wav", size: AUDIO_ANALYSIS_LIMITS.maximumFileBytes + 1 }); }).toThrowError(AudioInputError);
+  });
+
+  it("accepts every 30 s range and ranges up to the end of the audio despite rounding", () => {
+    for (let tenth = 0; tenth <= 600; tenth += 1) {
+      const startSeconds = tenth / 10;
+      expect(() => validateAnalysisRange({ startSeconds, endSeconds: startSeconds + 30 }, 90), String(startSeconds)).not.toThrow();
+    }
+    expect(validateAnalysisRange({ startSeconds: 1.1, endSeconds: 1.1 + 2.2 }, 3.3).endSeconds).toBe(3.3);
+  });
+
+  it.each([
+    ["audio/wav", "take.wav", true], ["", "take.flac", true], ["video/mp4", "memo.m4a", true], ["video/ogg", "memo.OGG", true],
+    ["", "notes.txt", false], ["", undefined, false], ["video/mp4", "film.mp4", false], ["text/plain", "take.wav", false],
+  ])("decides on type %j and name %j", (type, name, accepted) => {
+    const check = expect(() => { validateAudioFile({ type, name, size: 100 }); });
+    if (accepted) check.not.toThrow();
+    else check.toThrowError(AudioInputError);
   });
 
   it("retains only allow-listed media settings", () => {
@@ -82,6 +100,25 @@ describe("browser audio capture boundary", () => {
     await expect(session.ended).resolves.toBe("deadline");
     expect(stop).toHaveBeenCalledOnce();
     expect(secondStop).toHaveBeenCalledOnce();
+  });
+
+  it("ends early on request, keeps the reason, and stops the tracks once", async () => {
+    const stop = vi.fn();
+    const track = { stop, getSettings: () => ({}) } as unknown as MediaStreamTrack;
+    const cancelScheduledStop = vi.fn();
+    const session = await startMicrophoneSession({
+      userInitiated: true,
+      durationSeconds: 5,
+      secureContext: true,
+      mediaDevices: { getUserMedia: () => Promise.resolve({ getAudioTracks: () => [track], getTracks: () => [track] } as unknown as MediaStream) },
+      scheduleStop: () => 1 as unknown as ReturnType<typeof setTimeout>,
+      cancelScheduledStop,
+    });
+    session.end("finished");
+    session.stop();
+    await expect(session.ended).resolves.toBe("finished");
+    expect(stop).toHaveBeenCalledOnce();
+    expect(cancelScheduledStop).toHaveBeenCalledOnce();
   });
 
   it("decodes only the selected mono mix and records no file identity", async () => {

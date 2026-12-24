@@ -13,80 +13,83 @@ type Factors = Readonly<Record<string, FactorValue>>;
 
 export function evaluateFromBpmToPeriod(factors: Factors): EvaluationOutput {
   const bpm = readNumber(factors, "bpm");
-  const beatsPerBar = readNumber(factors, "beatsPerBar");
+  const beatsPerBar = Math.round(readNumber(factors, "beatsPerBar"));
   const period = bpmToPeriodSeconds(bpm);
-  const bar = period * beatsPerBar;
-  const trace = Array.from({ length: 16 }, (_, index) => {
-    const x = 30 + index * 14;
-    return { x, y: bpmToPeriodSeconds(x), series: "Seconds per beat" };
-  });
   return result({
-    headline: "Mathematical result",
+    headline: "Length of one beat",
     result: `${period.toFixed(3)} seconds per beat`,
     observables: [
-      observable({ id: "period", label: "Beat period", value: period, unit: "s", claimId: "math.identity", precision: 3 }),
-      observable({ id: "barDuration", label: "Bar duration", value: bar, unit: "s", claimId: "math.identity", precision: 3 }),
-      observable({ id: "inverseTempo", label: "Inverse check", value: 60 / period, unit: "BPM", claimId: "math.identity", precision: 1 }),
+      observable({ id: "period", label: "Beat", value: period, unit: "s", claimId: "math.identity", precision: 3 }),
+      observable({ id: "barDuration", label: "Bar", value: period * beatsPerBar, unit: "s", claimId: "math.identity", precision: 3 }),
     ],
-    trace,
+    trace: Array.from({ length: beatsPerBar + 1 }, (_, index) => ({ x: index + 1, y: index * period, series: "Beat onsets in one bar" })),
     visualKind: "pulse",
-    annotation: "The curve is an exact inverse relationship. A performed beat may vary around the notated tempo.",
-    traceAxes: axes("Tempo", "BPM", "Beat period", "s"),
+    annotation: "The beat length follows exactly from the tempo. A played beat varies around it.",
+    traceAxes: axes("Beat", null, "Time", "s"),
   });
+}
+
+/** The shared cycle and everything that follows from the two pulse counts. */
+export function polyrhythm(factors: Factors) {
+  const pulseA = Math.round(readNumber(factors, "pulseA"));
+  const pulseB = Math.round(readNumber(factors, "pulseB"));
+  const cycleSeconds = bpmToPeriodSeconds(readNumber(factors, "bpm"));
+  const meetings = greatestCommonDivisor(pulseA, pulseB);
+  return { pulseA, pulseB, cycleSeconds, meetings, subdivisions: leastCommonMultiple(pulseA, pulseB) };
 }
 
 export function evaluatePolyrhythmReturnTimes(factors: Factors): EvaluationOutput {
-  const pulseA = Math.round(readNumber(factors, "pulseA"));
-  const pulseB = Math.round(readNumber(factors, "pulseB"));
-  const bpm = readNumber(factors, "bpm");
-  const lcm = leastCommonMultiple(pulseA, pulseB);
-  const gcd = greatestCommonDivisor(pulseA, pulseB);
-  const sharedCycleSeconds = bpmToPeriodSeconds(bpm);
-  const trace: TracePoint[] = [];
-  for (let index = 0; index <= pulseA; index += 1) {
-    trace.push({ x: (index * lcm) / pulseA, y: 1, series: `Layer A (${pulseA} pulses / shared cycle)` });
-  }
-  for (let index = 0; index <= pulseB; index += 1) {
-    trace.push({ x: (index * lcm) / pulseB, y: 0, series: `Layer B (${pulseB} pulses / shared cycle)` });
-  }
+  const { pulseA, pulseB, cycleSeconds, meetings, subdivisions } = polyrhythm(factors);
+  const layer = (pulses: number, y: number, series: string): TracePoint[] => (
+    Array.from({ length: pulses }, (_, index) => ({ x: (index * subdivisions) / pulses, y, series }))
+  );
+  const returnSeconds = cycleSeconds / meetings;
   return result({
-    headline: "Mathematical result",
-    result: `${pulseA}:${pulseB} uses a ${lcm}-subdivision lattice within one shared cycle`,
+    headline: `${pulseA} against ${pulseB}`,
+    result: `The layers meet every ${returnSeconds.toFixed(3)} seconds`,
     observables: [
-      observable({ id: "gcd", label: "Common pulse-count divisor", value: gcd, unit: null, claimId: "math.identity", precision: 0 }),
-      observable({ id: "lcm", label: "Onset-lattice resolution", value: lcm, unit: "subdivisions / shared cycle", claimId: "math.identity", precision: 0 }),
-      observable({ id: "returnSeconds", label: "Shared-cycle duration at reference tempo", value: sharedCycleSeconds, unit: "s", claimId: "math.identity", precision: 3 }),
+      observable({ id: "returnSeconds", label: "Layers next meet after", value: returnSeconds, unit: "s", claimId: "math.identity", precision: 3 }),
+      observable({ id: "lcm", label: "Subdivisions in one cycle", value: subdivisions, unit: null, claimId: "math.identity", precision: 0 }),
+      observable({ id: "gcd", label: "Meetings in one cycle", value: meetings, unit: null, claimId: "math.identity", precision: 0 }),
+      observable({ id: "cycleSeconds", label: "Shared cycle", value: cycleSeconds, unit: "s", claimId: "math.identity", precision: 3 }),
     ],
-    trace,
+    trace: [...layer(pulseA, 1, "Layer A"), ...layer(pulseB, 0, "Layer B")],
     visualKind: "pulse",
-    annotation: `The trace runs from lattice step 0 to ${lcm}: both layers align at the shared-cycle endpoints, not after ${lcm} beats. Accent and perceived meter are not computed.`,
-    traceAxes: axes("Onset-lattice step", "subdivisions / shared cycle", "Layer position", null),
+    annotation: "Both layers start together and meet as often as their greatest common divisor says. Accent and the metre a listener hears are not computed.",
+    traceAxes: axes("Subdivision", null, "Layer", null),
   });
 }
 
-export function evaluatePhaseOnTheCircle(factors: Factors): EvaluationOutput {
-  const periodA = readNumber(factors, "periodA");
-  const periodB = readNumber(factors, "periodB");
+/** A phase that would be shown as 1.000 is the start of the cycle again. */
+function belowOne(phase: number): number {
+  return phase >= 0.9995 ? 0 : phase;
+}
+
+/** Both phases at the chosen moment and the signed shortest way from A to B, in cycles. */
+export function phasePair(factors: Factors) {
   const elapsed = readNumber(factors, "elapsed");
-  const offset = readNumber(factors, "offset");
-  const phaseA = phaseAtTime(elapsed, periodA);
-  const phaseB = phaseAtTime(elapsed, periodB) + offset;
-  const wrappedB = normalizeCircularPhase(phaseB);
-  const difference = circularPhaseDifference(phaseA, wrappedB);
+  const phaseA = phaseAtTime(elapsed, readNumber(factors, "periodA"));
+  const phaseB = normalizeCircularPhase(phaseAtTime(elapsed, readNumber(factors, "periodB")) + readNumber(factors, "offset"));
+  return { phaseA: belowOne(phaseA), phaseB: belowOne(phaseB), difference: circularPhaseDifference(phaseA, phaseB) };
+}
+
+export function evaluatePhaseOnTheCircle(factors: Factors): EvaluationOutput {
+  const { phaseA, phaseB, difference } = phasePair(factors);
+  const apart = Math.abs(difference).toFixed(3);
   return result({
-    headline: "Circular state",
-    result: `${Math.abs(difference).toFixed(3)} cycles apart`,
+    headline: "Shortest way from A to B",
+    result: difference === 0 ? "A and B are at the same point" : `B is ${apart} cycles ${difference > 0 ? "ahead" : "behind"}`,
     observables: [
-      observable({ id: "phaseA", label: "Phase A", value: phaseA, unit: "cycles", claimId: "math.identity", precision: 3 }),
-      observable({ id: "phaseB", label: "Phase B", value: wrappedB, unit: "cycles", claimId: "math.identity", precision: 3 }),
-      observable({ id: "phaseDifference", label: "Shortest signed difference", value: difference, unit: "cycles", claimId: "math.identity", precision: 3 }),
+      observable({ id: "phaseDifference", label: "Signed difference", value: difference, unit: "cycles", claimId: "math.identity", precision: 3 }),
+      observable({ id: "phaseA", label: "Phase of A", value: phaseA, unit: "cycles", claimId: "math.identity", precision: 3 }),
+      observable({ id: "phaseB", label: "Phase of B", value: phaseB, unit: "cycles", claimId: "math.identity", precision: 3 }),
     ],
     trace: [
       { x: phaseA, y: 1, series: "Phase A" },
-      { x: wrappedB, y: 1, series: "Phase B" },
+      { x: phaseB, y: 1, series: "Phase B" },
     ],
     visualKind: "phase",
-    annotation: "Positive difference means B is ahead along the chosen circular orientation.",
-    traceAxes: axes("Phase position", "cycles", "Radial marker", null),
+    annotation: "A positive difference means B is ahead. At exactly half a cycle both ways round are equally short.",
+    traceAxes: axes("Phase", "cycles", "Radius", null),
   });
 }

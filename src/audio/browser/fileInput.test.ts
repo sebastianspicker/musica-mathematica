@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AudioInputError } from "../analysis/contracts";
-import { decodeAudioSelection, probeAudioDuration } from "./fileInput";
+import { decodeAudioSelection, headerChannelCount, probeAudioDuration } from "./fileInput";
 
 const file = { type: "audio/wav", size: 1024, arrayBuffer: async () => new ArrayBuffer(8) };
 const metadataAt = (duration: number) => ({ metadataProbe: async () => duration });
@@ -16,6 +16,29 @@ function decoderFor(duration: number, sampleRate = 100) {
       getChannelData: () => new Float32Array(length),
     }) as unknown as AudioBuffer,
   };
+}
+
+/** Header with an extra odd-sized chunk before the format, as some editors write. */
+function chunkedHeader(form: string, kind: string, formatChunk: string, littleEndian: boolean, writeChannels: (view: DataView, body: number) => void): ArrayBuffer {
+  const buffer = new ArrayBuffer(60);
+  const view = new DataView(buffer);
+  const text = (offset: number, value: string) => Array.from(value).forEach((letter, index) => view.setUint8(offset + index, letter.charCodeAt(0)));
+  text(0, form);
+  text(8, kind);
+  text(12, "LIST");
+  view.setUint32(16, 3, littleEndian);
+  text(24, formatChunk);
+  view.setUint32(28, 18, littleEndian);
+  writeChannels(view, 32);
+  return buffer;
+}
+
+function wavHeader(channels: number): ArrayBuffer {
+  return chunkedHeader("RIFF", "WAVE", "fmt ", true, (view, body) => view.setUint16(body + 2, channels, true));
+}
+
+function aiffHeader(channels: number): ArrayBuffer {
+  return chunkedHeader("FORM", "AIFF", "COMM", false, (view, body) => view.setUint16(body, channels, false));
 }
 
 describe("decodeAudioSelection", () => {
@@ -72,6 +95,30 @@ describe("decodeAudioSelection", () => {
     );
 
     expect(decoded.samples.length).toBeLessThanOrEqual(30 * 44_100);
+  });
+
+  it("ends the range with the audio when the decoder returns less than the announced length", async () => {
+    const decoded = await decodeAudioSelection(file, decoderFor(2.95), { startSeconds: 0, endSeconds: 3 }, metadataAt(3));
+    expect(decoded.provenance.analyzedRange).toEqual({ startSeconds: 0, endSeconds: 2.95 });
+    await expect(decodeAudioSelection(file, decoderFor(3), { startSeconds: 0, endSeconds: 10 }, metadataAt(3)))
+      .rejects.toThrow("The audio is 3.0 s long");
+  });
+
+  it.each([["WAV", wavHeader], ["AIFF", aiffHeader]])("refuses a %s file with more than 8 channels before decoding it", async (_, header) => {
+    expect(headerChannelCount(header(2))).toBe(2);
+    const decodeAudioData = vi.fn(decoderFor(1).decodeAudioData);
+    const decode = (channels: number) => decodeAudioSelection(
+      { ...file, arrayBuffer: async () => header(channels) }, { decodeAudioData }, { startSeconds: 0, endSeconds: 1 }, metadataAt(1),
+    );
+    await expect(decode(32)).rejects.toMatchObject({ code: "too-many-channels" });
+    expect(decodeAudioData).not.toHaveBeenCalled();
+    await expect(decode(8)).resolves.toBeDefined();
+  });
+
+  it("reads no channel count from other or damaged files", () => {
+    expect(headerChannelCount(new ArrayBuffer(4))).toBeNull();
+    expect(headerChannelCount(new ArrayBuffer(64))).toBeNull();
+    expect(headerChannelCount(wavHeader(2).slice(0, 26))).toBeNull();
   });
 
   it("does not read or decode after cancellation during metadata probing", async () => {

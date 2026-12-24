@@ -7,7 +7,7 @@ Keep a change focused on one problem and include a way to check the result.
 
 ## Run the app
 
-Use Node.js `^20.19.0`, `^22.13.0`, or `>=24` and pnpm `11.6.0`, as
+Use Node.js `^22.13.0` or `>=24` and pnpm `11.6.0`, as
 specified in [package.json](package.json).
 If `pnpm` is not on your path, install it with
 `npm install --global pnpm@11.6.0`. Node.js 25 and later no longer bundle
@@ -54,7 +54,7 @@ production code may not import them.
 | --- | --- |
 | `pnpm dev` | The Vite development server. |
 | `pnpm lint` | `eslint .` over the whole repository (ESLint 10 flat config with explicit ignores). It checks React Hooks, import boundaries between layers, and browser-global bans in portable layers. |
-| `pnpm typecheck` | `tsc --noEmit` for the browser program (`src`, `benchmarks/*.tsx`), then `tsc --noEmit -p tsconfig.node.json` for the Pages bundle build test (`src/**/*.build.test.ts`), `vite.config.ts`, and `eslint.config.mjs`. |
+| `pnpm typecheck` | `tsc --noEmit` for the browser program (`src`, `benchmarks/*.tsx`), then `tsc --noEmit -p tsconfig.node.json` for the build tests (`src/**/*.build.test.ts`), the evaluator golden test, `vite.config.ts`, and `eslint.config.mjs`. The `.mjs` files in `scripts/` and `benchmarks/` are not type-checked. |
 | `pnpm test:unit` | `vitest run`. |
 | `pnpm build` | `vite build` for the origin-root bundle. It does not type-check. |
 | `pnpm build:pages` | `vite build --mode pages` for the GitHub Pages demo. Not part of `pnpm verify`. |
@@ -62,15 +62,20 @@ production code may not import them.
 
 Run the narrowest relevant command first, then `pnpm verify`. If a check
 cannot run, record the exact command and failure. CI runs `pnpm verify` for
-Dependabot-authored pull requests or manual dispatch; ordinary pushes and
-human-authored pull requests do not start that generic build.
+every pull request, for pushes to `main`, and when started by hand.
 
 Evaluator outputs are pinned by `src/curriculum/__golden__/evaluations.json`,
 which `evaluator-golden.test.ts` compares with a relative tolerance of 1e-6.
-An intentional model change regenerates that file, and its diff is reviewed as
-a behavior change. `src/learning/portfolio/golden-json.test.ts` pins the exact
-exported portfolio JSON. Performance checks are in
-[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+An intentional model change regenerates that file with the command below, and
+its diff is reviewed as a behavior change. The command rewrites the file, then
+fails on purpose; it refuses to run when `CI` is set.
+
+```sh
+UPDATE_GOLDEN=1 pnpm exec vitest run src/curriculum/evaluator-golden.test.ts
+```
+
+`src/learning/portfolio/golden-json.test.ts` pins the exact exported portfolio
+JSON. Performance checks are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ### Preview the Pages demo
 
@@ -92,7 +97,7 @@ support technical and scientific claims with source, tests, or research.
 ### README screenshots
 
 Capture the running app with synthetic data. Check the lesson and factor values,
-privacy and calibration labels, keyboard focus, chart labels, and text layout.
+privacy and calibration labels, keyboard focus, drawing labels, and text layout.
 Keep the image paths and alt text accurate, and fix the app or capture setup
 instead of retouching a screenshot.
 
@@ -107,7 +112,7 @@ node scripts/capture-screenshots.mjs
 The script opens a fresh Chromium context, uses synthetic example data, and
 replaces four PNGs in `docs/assets/screenshots/`. It checks the page title,
 demo label, prediction-to-comparison flow, console errors, and horizontal
-overflow. Review all four images before including them in a pull request.
+overflow, and writes the images only when all checks pass. Review all four images before including them in a pull request.
 Pass a local preview URL as the first argument if you use a different port.
 
 ## Pull requests

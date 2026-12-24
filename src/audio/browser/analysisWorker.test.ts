@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { analyzeOnsetSeries } from "../analysis/analysis";
+import { joined, sine } from "../analysis/signals.test-helper";
 import type { AnalysisWorkerMessage, WorkerFrameMessage } from "../protocol/messages";
 
 class InputPortHarness {
@@ -84,7 +86,7 @@ describe("analysis worker", () => {
 
   it("ignores malformed streaming input and returns one result and credit for a valid frame", () => {
     const port = new InputPortHarness();
-    dispatch({ type: "attach-input", port, queueCapacity: 3, onsetSensitivity: 1.2 });
+    dispatch({ type: "attach-input", port, queueCapacity: 3 });
 
     expect(port.start).toHaveBeenCalledOnce();
     expect(port.postMessage).toHaveBeenCalledWith({ type: "credits", count: 3 });
@@ -96,7 +98,8 @@ describe("analysis worker", () => {
     port.emit(frame());
     expect(postedMessages()).toMatchObject([{
       type: "analysis-result",
-      result: { sequence: 0 },
+      frame: { sequence: 0 },
+      summary: { frameCount: 1 },
       queue: { accepted: true },
     }]);
     expect(port.postMessage).toHaveBeenLastCalledWith({ type: "credits", count: 1 });
@@ -121,6 +124,33 @@ describe("analysis worker", () => {
     expect(port.postMessage).toHaveBeenCalledTimes(1);
   });
 
+  it("describes the whole capture at the end, not its last frame", () => {
+    const port = new InputPortHarness();
+    dispatch({ type: "attach-input", port, queueCapacity: 4 });
+    const capture = joined(sine(440, 2, 0.5, 48_000), new Float32Array(48_000));
+    for (let sequence = 0; sequence * 1_024 + 2_048 <= capture.length; sequence += 1) {
+      const startSample = sequence * 1_024;
+      port.emit({ type: "audio-frame", frame: { ...frame(capture.slice(startSample, startSample + 2_048)).frame, sequence, startSample } });
+    }
+    port.emit({ type: "audio-stream-end", droppedBefore: 0 });
+
+    const last = postedMessages().at(-1);
+    if (last?.type !== "analysis-complete" || !last.summary) throw new Error("The capture did not complete.");
+    expect(last.summary.means.pitchHz).toBeCloseTo(440, 0);
+    expect(last.summary.soundingFrameCount).toBeLessThan(last.summary.frameCount);
+    // The hard cut at 2 s is a click, and the only event: the tone itself starts with the capture.
+    const onsets = analyzeOnsetSeries(last.summary.onsetSeries).onsetTimesSeconds;
+    expect(onsets).toHaveLength(1);
+    expect(onsets[0]).toBeCloseTo(2, 1);
+  });
+
+  it("reports a capture without any frame as empty", () => {
+    const port = new InputPortHarness();
+    dispatch({ type: "attach-input", port, queueCapacity: 4 });
+    port.emit({ type: "audio-stream-end", droppedBefore: 3 });
+    expect(postedMessages()).toEqual([{ type: "analysis-complete", summary: null, queue: { accepted: true, staleFrames: 0, sequenceGaps: 3 } }]);
+  });
+
   it("returns protocol-compatible streaming errors and restores one credit for valid frame messages", () => {
     const port = new InputPortHarness();
     dispatch({ type: "attach-input", port, queueCapacity: 2 });
@@ -129,7 +159,7 @@ describe("analysis worker", () => {
 
     expect(postedMessages()).toMatchObject([{
       type: "analysis-error",
-      message: "audio frame must contain samples",
+      message: "frameSize must be 2048 or 4096 samples",
     }]);
     expect(postedMessages()[0]).not.toHaveProperty("requestId");
     expect(port.postMessage).toHaveBeenLastCalledWith({ type: "credits", count: 1 });
@@ -150,13 +180,13 @@ describe("analysis worker", () => {
         },
       });
     }
-    port.emit({ type: "audio-stream-end" });
+    port.emit({ type: "audio-stream-end", droppedBefore: 2 });
 
     expect(postedMessages().filter(({ type }) => type === "analysis-result")).toHaveLength(3);
     expect(postedMessages().at(-1)).toMatchObject({
       type: "analysis-complete",
-      result: { sequence: 24 },
-      queue: { accepted: true },
+      summary: { frameCount: 25 },
+      queue: { accepted: true, sequenceGaps: 2 },
     });
     expect(port.postMessage.mock.calls.filter(([message]) => (
       (message as { type?: string }).type === "credits"

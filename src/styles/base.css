@@ -1,376 +1,206 @@
-/* Reset, form controls, tables, focus, utilities. */
+/* Elements, controls and small helpers. */
 
 *,
 *::before,
-*::after {
-  box-sizing: border-box;
-}
+*::after { box-sizing: border-box; }
 
 html {
-  min-width: 320px;
-  scroll-behavior: smooth;
+  scrollbar-gutter: stable;
   -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
 }
 
 body {
+  margin: 0;
   background: var(--mm-paper);
   color: var(--mm-ink);
-  margin: 0;
-  min-height: 100dvh;
-  min-width: 320px;
+  font: 400 var(--mm-t-body) / 1.45 var(--mm-font);
 }
 
-h1, h2, h3, p, dl, dd, figure {
-  margin: 0;
-}
+h1, h2, h3, p, ol, ul, dl, dd, fieldset { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+fieldset { min-width: 0; border: 0; }
 
 h1, h2, h3 {
-  font-weight: 400;
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.015em;
   text-wrap: balance;
 }
 
-p {
-  text-wrap: pretty;
+h2 { font-size: var(--mm-t-head); }
+h3 { font-size: var(--mm-t-body); letter-spacing: 0; line-height: 1.3; }
+p, dd, li { max-width: 68ch; }
+p { text-wrap: pretty; }
+a { color: inherit; text-underline-offset: 0.2em; }
+svg { display: block; }
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button, summary, select, label:has(input) { cursor: pointer; }
+
+:focus-visible {
+  outline: 3px solid var(--mm-ink);
+  outline-offset: 3px;
 }
 
-a {
-  color: var(--mm-rubric);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.18em;
-}
+/* Focus is moved here by the app, not by the learner, so it needs no frame. */
+#mm-current-task:focus, #mm-stage-heading:focus, #mm-import-heading:focus, #mm-learning-heading:focus { outline: none; }
 
-a:hover {
-  color: var(--mm-rubric-deep);
-  text-decoration-thickness: 2px;
-}
+/* ---------- actions ---------- */
 
-::selection {
-  background: var(--mm-rubric-wash);
-  color: var(--mm-ink);
-}
-
-/* Controls ------------------------------------------------------------ */
-
-button,
-input,
-select,
-textarea {
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-}
-
-button {
-  align-items: center;
-  background: transparent;
-  border: var(--mm-hairline) solid var(--mm-rule-strong);
-  border-radius: var(--mm-radius);
-  color: var(--mm-ink);
-  cursor: pointer;
+.mm-primary-action,
+.mm-secondary-action,
+.mm-masthead nav button,
+.mm-transport button {
   display: inline-flex;
-  font-size: var(--mm-text-sm);
-  gap: var(--mm-space-2);
-  justify-content: center;
-  line-height: 1.25;
+  align-items: center;
+  gap: var(--mm-s2);
   min-height: var(--mm-target);
-  padding: var(--mm-space-2) var(--mm-space-4);
-  text-align: center;
-  touch-action: manipulation;
-  transition:
-    background-color var(--mm-duration-quick) var(--mm-ease),
-    border-color var(--mm-duration-quick) var(--mm-ease),
-    color var(--mm-duration-quick) var(--mm-ease);
+  padding: var(--mm-s2) var(--mm-s4);
+  border: 2px solid var(--mm-ink);
+  border-radius: 0;
+  background: var(--mm-paper);
+  color: var(--mm-ink);
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: left;
+  text-decoration: none;
 }
 
-button:hover {
-  border-color: var(--mm-ink);
-}
-
-button:active:not(:disabled) {
-  background: var(--mm-tint);
-}
-
-button:disabled {
-  border-color: var(--mm-rule);
-  color: var(--mm-muted);
-  cursor: not-allowed;
-}
-
-/* The primary action is rubricated: the one red instruction on the page. */
 .mm-primary-action {
-  background: var(--mm-rubric);
-  border-color: var(--mm-rubric);
-  color: var(--mm-on-rubric);
-  font-size: var(--mm-text-md);
-  min-height: 48px;
-  padding-inline: var(--mm-space-5);
+  min-height: 3.5rem;
+  background: var(--mm-ink);
+  color: var(--mm-paper);
+  font-size: 1.125rem;
 }
 
-.mm-primary-action:hover {
-  background: var(--mm-rubric-deep);
-  border-color: var(--mm-rubric-deep);
-  color: var(--mm-on-rubric);
-}
-
-.mm-primary-action:active:not(:disabled) {
-  background: var(--mm-rubric-deep);
-}
-
-.mm-primary-action:disabled {
-  background: transparent;
-  color: var(--mm-muted);
+.mm-primary-action:disabled,
+.mm-secondary-action:disabled,
+.mm-transport button[aria-disabled="true"] {
+  border: 2px dashed var(--mm-edge);
+  background: var(--mm-paper);
+  color: var(--mm-ink-2);
+  cursor: default;
 }
 
 .mm-text-action {
-  border-color: transparent;
-  padding-inline: var(--mm-space-1);
+  min-height: var(--mm-target);
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  text-align: left;
   text-decoration: underline;
-  text-decoration-color: var(--mm-rule-strong);
-  text-decoration-thickness: 1px;
   text-underline-offset: 0.25em;
 }
 
-.mm-text-action:hover {
-  border-color: transparent;
-  text-decoration-color: currentColor;
+@media (hover: hover) {
+  .mm-primary-action:not(:disabled):hover { background: var(--mm-paper); color: var(--mm-ink); }
+  .mm-secondary-action:not(:disabled):hover,
+  .mm-masthead nav button:hover,
+  .mm-stepper button:not([aria-disabled="true"]):hover,
+  .mm-transport button:not([aria-disabled="true"]):hover { background: var(--mm-ink); color: var(--mm-paper); }
+  .mm-text-action:hover { text-decoration-thickness: 3px; }
 }
 
-.mm-text-danger {
-  color: var(--mm-danger);
+.mm-actions {
+  display: grid;
+  gap: var(--mm-s3);
+  align-content: start;
 }
 
-.mm-danger-action,
-.mm-danger-action:hover {
-  background: var(--mm-danger);
-  border-color: var(--mm-danger);
-  color: var(--mm-on-rubric);
-}
+.mm-actions > .mm-text-action { justify-self: start; }
 
-input,
+/* ---------- fields ---------- */
+
+textarea,
 select,
-textarea {
-  background: var(--mm-sheet);
-  border: var(--mm-hairline) solid var(--mm-rule-strong);
-  border-radius: var(--mm-radius);
-  color: var(--mm-ink);
-}
-
-input[type="number"],
-select {
-  min-height: var(--mm-target);
-  padding: var(--mm-space-2) var(--mm-space-3);
-}
-
+input[type="text"],
 input[type="number"] {
-  font-family: var(--mm-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-select {
-  cursor: pointer;
+  width: 100%;
+  border: 1px solid var(--mm-edge);
+  border-radius: 0;
+  background: var(--mm-paper);
 }
 
 textarea {
   display: block;
-  font-size: var(--mm-text-md);
-  line-height: var(--mm-leading-body);
-  padding: var(--mm-space-3) var(--mm-space-4);
+  padding: var(--mm-s3);
+  font-size: 1.125rem;
+  line-height: 1.4;
   resize: vertical;
-  width: 100%;
 }
 
-input:hover:not(:disabled),
-select:hover:not(:disabled),
-textarea:hover:not(:disabled) {
-  border-color: var(--mm-ink-soft);
-}
-
-input:disabled,
-select:disabled,
-textarea:disabled {
-  background: var(--mm-tint);
-  color: var(--mm-muted);
-  cursor: not-allowed;
-}
-
-input:user-invalid,
-textarea:user-invalid,
-select:user-invalid,
-input[aria-invalid="true"] {
-  border-color: var(--mm-danger);
-  box-shadow: inset 0 0 0 1px var(--mm-danger);
+select {
+  min-height: 3rem;
+  padding: 0 var(--mm-s3);
+  border: 2px solid var(--mm-ink);
+  font-weight: 700;
+  text-overflow: ellipsis;
 }
 
 input[type="checkbox"],
-input[type="range"] {
-  accent-color: var(--mm-rubric);
-}
-
-input[type="checkbox"] {
-  height: 1.125rem;
+input[type="radio"] {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
   margin: 0;
-  width: 1.125rem;
+  accent-color: var(--mm-ink);
 }
 
-input[type="range"] {
-  background: transparent;
-  border: 0;
+input[type="range"] { accent-color: var(--mm-ink); }
+
+.mm-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mm-s2);
   min-height: var(--mm-target);
+  font-weight: 600;
 }
 
-input[type="file"] {
-  font-size: var(--mm-text-xs);
-  max-width: 100%;
-  padding: var(--mm-space-1);
-}
+/* The native file button keeps its place in the tab order behind its label. */
+.mm-file { position: relative; }
+.mm-file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.mm-file:has(input:focus-visible) { outline: 3px solid var(--mm-ink); outline-offset: 3px; }
 
-input[type="file"]::file-selector-button {
-  background: transparent;
-  border: var(--mm-hairline) solid var(--mm-rule-strong);
-  border-radius: var(--mm-radius);
-  color: var(--mm-ink);
-  cursor: pointer;
-  font: inherit;
-  margin-right: var(--mm-space-3);
-  min-height: 40px;
-  padding: 0 var(--mm-space-3);
-}
-
-/* Focus: a rubric ring with a paper halo, visible on every surface. */
-:is(button, input, select, textarea, summary, a, [tabindex]):focus-visible {
-  outline: 2px solid var(--mm-rubric);
-  outline-offset: 2px;
-}
-
-[tabindex="-1"]:focus {
-  outline: none;
-}
-
-[tabindex="-1"]:focus-visible {
-  outline: 2px solid var(--mm-rubric);
-  outline-offset: 6px;
-}
-
-[tabindex="-1"] {
-  scroll-margin-block: var(--mm-space-6);
-}
-
-/* Disclosures ---------------------------------------------------------- */
+/* ---------- disclosures ---------- */
 
 summary {
-  align-items: center;
-  cursor: pointer;
   display: flex;
-  gap: var(--mm-space-2);
-  list-style: none;
+  align-items: center;
+  gap: var(--mm-s2);
   min-height: var(--mm-target);
-  padding-block: var(--mm-space-2);
+  font-weight: 600;
+  list-style: none;
 }
 
-summary::-webkit-details-marker {
-  display: none;
-}
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "+"; width: 1rem; font-size: 1.5rem; font-weight: 400; line-height: 1; }
+details[open] > summary::before { content: "\2212"; }
 
-/* A small engraved arrowhead that turns when the disclosure opens. */
-summary::before {
-  border-block: 0.3em solid transparent;
-  border-inline-start: 0.45em solid currentColor;
-  content: "";
-  flex: 0 0 auto;
-  transition: transform var(--mm-duration-quick) var(--mm-ease);
-}
+/* ---------- helpers ---------- */
 
-details[open] > summary::before {
-  transform: rotate(90deg);
-}
+.mm-icon { flex: none; width: 1.125rem; height: 1.125rem; stroke: currentColor; stroke-width: 2.4; }
+.mm-lead { font-size: var(--mm-t-lead); line-height: 1.35; }
+.mm-small { font-size: var(--mm-t-small); color: var(--mm-ink-2); }
+.mm-changed { color: var(--mm-accent); }
+.mm-written { overflow-wrap: break-word; white-space: pre-wrap; }
+.mm-notice { display: flex; align-items: flex-start; gap: var(--mm-s2); padding-top: var(--mm-s2); border-top: 6px solid var(--mm-ink); font-weight: 700; }
+.mm-notice .mm-icon { margin-top: 0.15rem; }
 
-/* Tables --------------------------------------------------------------- */
-
-table {
-  border-collapse: collapse;
-  font-variant-numeric: tabular-nums;
-  width: 100%;
-}
-
-caption {
-  color: var(--mm-muted);
-  font-size: var(--mm-text-xs);
-  font-style: italic;
-  padding: 0 0 var(--mm-space-2);
-  text-align: left;
-}
-
-th,
-td {
-  border-bottom: var(--mm-hairline) solid var(--mm-rule);
-  padding: var(--mm-space-3) var(--mm-space-3) var(--mm-space-3) 0;
-  text-align: left;
-  vertical-align: baseline;
-}
-
-thead th {
-  border-bottom-color: var(--mm-ink);
-  color: var(--mm-muted);
-  font-size: var(--mm-text-xs);
-  font-style: italic;
-  font-weight: 400;
-}
-
-tbody th {
-  font-weight: 400;
-}
-
-tbody td {
-  font-family: var(--mm-mono);
-  font-size: var(--mm-text-sm);
-}
-
-/* Utilities ------------------------------------------------------------ */
-
-.sr-only,
-.mm-lesson-brief__task {
-  clip-path: inset(50%);
+.sr-only {
+  position: absolute;
+  width: 1px;
   height: 1px;
   overflow: hidden;
-  position: absolute;
+  clip-path: inset(50%);
   white-space: nowrap;
-  width: 1px;
 }
 
-.mm-figure {
-  font-family: var(--mm-mono);
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
-}
-
-.mm-icon {
-  display: block;
-  flex: 0 0 auto;
-  height: 1.05em;
-  overflow: visible;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.6;
-  width: 1.05em;
-}
-
-.skip-link {
+.skip-link { position: absolute; left: -999rem; z-index: 2; }
+.skip-link:focus {
+  top: var(--mm-s2);
+  left: var(--mm-margin);
+  padding: var(--mm-s2) var(--mm-s4);
   background: var(--mm-ink);
   color: var(--mm-paper);
-  left: var(--mm-gutter);
-  padding: var(--mm-space-3) var(--mm-space-4);
-  clip-path: inset(50%);
-  position: fixed;
-  text-decoration: none;
-  top: 0;
-  transform: translateY(-120%);
-  z-index: 100;
-}
-
-.skip-link:focus-visible {
-  clip-path: none;
-  color: var(--mm-paper);
-  transform: translateY(0);
 }

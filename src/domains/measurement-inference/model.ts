@@ -1,5 +1,5 @@
 import { createSeededRandom } from "../../shared/numeric/random";
-import { assertNonEmptyFiniteNumbers } from "../../shared/numeric/validation";
+import { assertNonEmptyFiniteNumbers, assertPositiveInteger } from "../../shared/numeric/validation";
 
 export type DistributionSummary = Readonly<{
   count: number;
@@ -9,7 +9,13 @@ export type DistributionSummary = Readonly<{
   firstQuartile: number;
   thirdQuartile: number;
   interquartileRange: number;
-  approximate95Interval: readonly [number, number];
+}>;
+
+export type MeanInterval = Readonly<{
+  mean: number;
+  tFactor: number;
+  lower: number;
+  upper: number;
 }>;
 
 export type AlignmentDescription = Readonly<{
@@ -22,7 +28,6 @@ export type AlignmentDescription = Readonly<{
   direction: "observed-earlier" | "centered" | "observed-later";
   unit: string;
   calibration: "uncalibrated";
-  interpretation: string;
 }>;
 
 type AlignmentDirection = AlignmentDescription["direction"];
@@ -61,7 +66,6 @@ export function summarizeDistribution(values: readonly number[]): DistributionSu
     ? values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (values.length - 1)
     : 0;
   const standardDeviation = Math.sqrt(variance);
-  const margin = 1.96 * standardDeviation / Math.sqrt(values.length);
   const firstQuartile = quantile(values, 0.25);
   const thirdQuartile = quantile(values, 0.75);
   return Object.freeze({
@@ -72,8 +76,29 @@ export function summarizeDistribution(values: readonly number[]): DistributionSu
     firstQuartile,
     thirdQuartile,
     interquartileRange: thirdQuartile - firstQuartile,
-    approximate95Interval: Object.freeze([mean - margin, mean + margin] as const),
   });
+}
+
+/** Two-sided 95% points of Student's t for 1 to 30 degrees of freedom. */
+const t95 = [
+  12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
+  2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
+  2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042,
+] as const;
+
+/** Factor for a 95% interval of a mean; beyond the table, the usual expansion around the normal value, good to three decimals. */
+export function studentT95(degreesOfFreedom: number): number {
+  assertPositiveInteger("degreesOfFreedom", degreesOfFreedom);
+  return t95.at(degreesOfFreedom - 1) ?? 1.959964 + 2.37228 / degreesOfFreedom + 2.8224 / degreesOfFreedom ** 2;
+}
+
+/** 95% interval of the mean from Student's t. One value has no spread, so it has no interval. */
+export function meanInterval95(values: readonly number[]): MeanInterval {
+  if (values.length < 2) throw new RangeError("at least two values are required for an interval");
+  const { mean, standardDeviation } = summarizeDistribution(values);
+  const tFactor = studentT95(values.length - 1);
+  const margin = tFactor * standardDeviation / Math.sqrt(values.length);
+  return Object.freeze({ mean, tFactor, lower: mean - margin, upper: mean + margin });
 }
 
 function assertPairedEventCounts(
@@ -101,14 +126,6 @@ const alignmentDirection = (medianDifference: number, centeredTolerance: number)
   return "observed-later";
 };
 
-const alignmentRelation = (direction: AlignmentDirection, medianDifference: number): string => {
-  if (direction === "centered") {
-    return `have a centered median signed difference of ${medianDifference}`;
-  }
-  const relativeTiming = direction === "observed-earlier" ? "earlier" : "later";
-  return `occur ${relativeTiming} by ${Math.abs(medianDifference)}`;
-};
-
 /**
  * Summarizes paired signed differences. It deliberately exposes no score,
  * grade, accuracy class, or better/worse label.
@@ -126,7 +143,6 @@ export function describeEventAlignment(
   const summary = summarizeDistribution(signedDifferences);
   const direction = alignmentDirection(summary.median, centeredTolerance);
   const unit = options.unit ?? "seconds";
-  const relation = alignmentRelation(direction, summary.median);
   return Object.freeze({
     pairedEventCount: signedDifferences.length,
     signedDifferences: Object.freeze(signedDifferences),
@@ -137,7 +153,6 @@ export function describeEventAlignment(
     direction,
     unit,
     calibration: "uncalibrated",
-    interpretation: `The selected events ${relation} ${unit}; the middle 50% spans ${summary.interquartileRange} ${unit}.`,
   });
 }
 

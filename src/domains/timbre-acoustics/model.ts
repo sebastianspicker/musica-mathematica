@@ -22,7 +22,6 @@ export type FourierResolution = Readonly<{
   nyquistHz: number;
   binWidthHz: number;
   frameDurationSeconds: number;
-  hopDurationSeconds: number;
 }>;
 
 export type TimbreTrajectoryPoint = Readonly<{
@@ -84,21 +83,25 @@ export function aliasFrequencyHz(frequencyHz: number, sampleRateHz: number): num
 export function fourierResolution(
   sampleRateHz: number,
   frameSize: number,
-  overlapRatio = 0.5,
 ): FourierResolution {
   assertPositiveFinite("sampleRateHz", sampleRateHz);
   assertPositiveInteger("frameSize", frameSize);
-  if (!Number.isFinite(overlapRatio) || overlapRatio < 0 || overlapRatio >= 1) {
-    throw new RangeError("overlapRatio must be at least zero and less than one");
-  }
   return Object.freeze({
     sampleRateHz,
     frameSize,
     nyquistHz: sampleRateHz / 2,
     binWidthHz: sampleRateHz / frameSize,
     frameDurationSeconds: frameSize / sampleRateHz,
-    hopDurationSeconds: (frameSize * (1 - overlapRatio)) / sampleRateHz,
   });
+}
+
+/** Level of a Hann-windowed sinusoid in a bin `offset` bins away from its frequency, relative to its peak. */
+export function hannBinLevel(offset: number): number {
+  const distance = Math.abs(offset);
+  // At whole offsets the formula is 0/0 or a rounding error away from zero.
+  const whole = Math.round(distance);
+  if (Math.abs(distance - whole) < 1e-9) return whole === 0 ? 1 : whole === 1 ? 0.5 : 0;
+  return Math.abs(Math.sin(Math.PI * distance) / (Math.PI * distance * (1 - distance * distance)));
 }
 
 /** Piecewise-linear attack and decay envelope used only for the synthetic lesson model. */
@@ -115,57 +118,43 @@ export function attackDecayEnvelope(
   return 1 - (timeSeconds - attackSeconds) / decaySeconds;
 }
 
-export type TimbreTrajectoryOptions = Readonly<{
+export type ChangingTone = Readonly<{
   fundamentalHz: number;
   partialCount: number;
-  durationSeconds: number;
-  pointCount: number;
   attackSeconds: number;
   decaySeconds: number;
   brightnessModulationHz: number;
   brightnessModulationDepth: number;
-  baseRolloffExponent?: number;
 }>;
 
 /**
- * Transparent centroid proxy for a time-varying additive spectrum. It is a
- * computed model trajectory, not a measurement of an instrument.
+ * Level and spectrum of the changing tone at one moment. The roll-off exponent falls as the modulation
+ * rises and grows as the tone gets quieter, so quiet moments are darker.
  */
-export function timeVaryingTimbreTrajectory(options: TimbreTrajectoryOptions): TimbreTrajectoryPoint[] {
-  assertPositiveFinite("fundamentalHz", options.fundamentalHz);
-  assertPositiveInteger("partialCount", options.partialCount);
-  assertPositiveFinite("durationSeconds", options.durationSeconds);
-  assertPositiveInteger("pointCount", options.pointCount);
-  assertPositiveFinite("attackSeconds", options.attackSeconds);
-  assertPositiveFinite("decaySeconds", options.decaySeconds);
-  assertNonNegativeFinite("brightnessModulationHz", options.brightnessModulationHz);
-  if (!Number.isFinite(options.brightnessModulationDepth)
-      || options.brightnessModulationDepth < 0
-      || options.brightnessModulationDepth > 1) {
+export function timbreAt(tone: ChangingTone, timeSeconds: number): TimbreTrajectoryPoint & Readonly<{ partials: readonly AdditivePartial[] }> {
+  const depth = tone.brightnessModulationDepth;
+  assertNonNegativeFinite("brightnessModulationHz", tone.brightnessModulationHz);
+  if (!Number.isFinite(depth) || depth < 0 || depth > 1) {
     throw new RangeError("brightnessModulationDepth must be between zero and one");
   }
-  const baseRolloffExponent = options.baseRolloffExponent ?? 1.25;
-  assertPositiveFinite("baseRolloffExponent", baseRolloffExponent);
+  const amplitude = attackDecayEnvelope(timeSeconds, tone.attackSeconds, tone.decaySeconds);
+  const modulation = Math.sin(2 * Math.PI * tone.brightnessModulationHz * timeSeconds);
+  const rolloffExponent = Math.max(0.05, 1.25 * (1 - depth * modulation) + (1 - amplitude));
+  const partials = additivePartials(tone.fundamentalHz, tone.partialCount, rolloffExponent);
+  return {
+    timeSeconds,
+    amplitude,
+    rolloffExponent,
+    spectralCentroidHz: partials.reduce((sum, partial) => sum + partial.frequencyHz * partial.amplitude, 0),
+    partials,
+  };
+}
 
-  return Array.from({ length: options.pointCount }, (_, index) => {
-    const timeSeconds = options.pointCount === 1
-      ? 0
-      : (index * options.durationSeconds) / (options.pointCount - 1);
-    const modulation = Math.sin(2 * Math.PI * options.brightnessModulationHz * timeSeconds);
-    const rolloffExponent = Math.max(
-      0.05,
-      baseRolloffExponent * (1 - options.brightnessModulationDepth * modulation),
-    );
-    const partials = additivePartials(options.fundamentalHz, options.partialCount, rolloffExponent);
-    const spectralCentroidHz = partials.reduce(
-      (sum, partial) => sum + partial.frequencyHz * partial.amplitude,
-      0,
-    );
-    return Object.freeze({
-      timeSeconds,
-      amplitude: attackDecayEnvelope(timeSeconds, options.attackSeconds, options.decaySeconds),
-      rolloffExponent,
-      spectralCentroidHz,
-    });
+/** The whole tone in steps of 5 ms, so that the end of an attack set in such steps is always included. */
+export function timbreTrajectory(tone: ChangingTone): TimbreTrajectoryPoint[] {
+  const steps = Math.ceil((tone.attackSeconds + tone.decaySeconds) * 200 - 1e-6);
+  return Array.from({ length: steps + 1 }, (_, index) => {
+    const { timeSeconds, amplitude, rolloffExponent, spectralCentroidHz } = timbreAt(tone, index / 200);
+    return { timeSeconds, amplitude, rolloffExponent, spectralCentroidHz };
   });
 }

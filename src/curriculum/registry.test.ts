@@ -40,7 +40,10 @@ function lesson(domainId: CurriculumDomainId, id: string, number: 1 | 2 | 3, pro
     experimentPrompt: "Run one.",
     interpretationPrompt: "Interpret one.",
     transferPrompt: "Transfer one.",
-    factors: [],
+    performPrompt: "Play one.",
+    suggestedChange: { factorId: "amount", value: 2 },
+    keyObservableIds: ["value"],
+    factors: [{ id: "amount", kind: "number", label: "Amount", min: 1, max: 3, step: 1, defaultValue: 1, help: "Synthetic." }],
     claimIds: ["model.deterministic"],
     sourceIds: ["synthetic"],
     protocol: { id: protocolId, deterministic: true, durationSeconds: 1 },
@@ -170,6 +173,32 @@ describe("curriculum registry", () => {
     }))).toThrow("finite positive protocol duration");
   });
 
+  it("requires settings that can be reached in whole steps, and levels in order", () => {
+    const factor = { id: "amount", kind: "number" as const, label: "Amount", min: 0, max: 1, step: 0.1, defaultValue: 0.3, help: "Synthetic." };
+    const lessonWith = (patch: Partial<LessonDefinition>) => moduleFrom(replaceFirstLesson(domain("timbre-acoustics"), { factors: [factor], suggestedChange: { factorId: "amount", value: 0.7 }, ...patch }));
+
+    expect(() => lessonWith({})).not.toThrow();
+    expect(() => lessonWith({ factors: [{ ...factor, defaultValue: 0.35 }] })).toThrow("in whole steps");
+    expect(() => lessonWith({ factors: [{ ...factor, max: 1.05 }] })).toThrow("in whole steps");
+    expect(() => lessonWith({ suggestedChange: { factorId: "amount", value: 0.75 } })).toThrow("must suggest an allowed value");
+    expect(() => lessonWith({ level: "critique" })).toThrow("must be the foundation lesson");
+    expect(() => lessonWith({ claimIds: [] })).toThrow("at least one claim");
+  });
+
+  it("rejects readings with a repeated id or an unknown claim", () => {
+    const [reading] = evaluation.observables;
+    expect(isEvaluationOutput({ ...evaluation, observables: [reading, { ...reading, label: "Again" }] })).toBe(false);
+    expect(isEvaluationOutput({ ...evaluation, headline: "NaN BPM" })).toBe(false);
+    expect(isEvaluationOutput({ ...evaluation, annotation: "Up to Infinity." })).toBe(false);
+
+    const claim = { id: "model.deterministic", sourceIds: [] } as unknown as ClaimRecord;
+    const evidence = { claimById: (id: string) => (id === claim.id ? claim : undefined), sourceById: () => ({}) as unknown as ResearchSource };
+    const stray = defineDomain(domain("rhythm-meter"), { one: () => ({ ...evaluation, observables: [{ ...reading, claimId: "missing" }] }), two: () => evaluation, three: () => evaluation });
+    const registry = createCurriculumRegistry([stray], { evidence });
+    expect(() => registry.evaluatorFor("rhythm-meter", "one")({})).toThrow("Observable value references unknown claim: missing");
+    expect(() => registry.evaluatorFor("rhythm-meter", "two")({})).not.toThrow();
+  });
+
   it("resolves lesson and claim evidence references when evidence is supplied", () => {
     const claim = { id: "model.deterministic", sourceIds: ["synthetic"] } as unknown as ClaimRecord;
     const evidence = {
@@ -200,7 +229,7 @@ describe("curriculum registry", () => {
     const audio = { inputModes: ["synthetic" as const, "file" as const] };
     const lessonWith = (patch: Partial<LessonDefinition>) => moduleFrom(replaceFirstLesson(domain("timbre-acoustics"), patch));
 
-    expect(() => lessonWith({ ...audio, factors: [numberFactor, selectFactor] })).not.toThrow();
+    expect(() => lessonWith({ ...audio, factors: [numberFactor, selectFactor], suggestedChange: { factorId: "bias", value: "duple" } })).not.toThrow();
     expect(() => lessonWith({ factors: [numberFactor] })).toThrow("accepts neither microphone nor file input");
     expect(() => lessonWith({ ...audio, factors: [numberFactor, { ...numberFactor, id: "other" }] }))
       .toThrow("more than one factor");
@@ -255,6 +284,27 @@ describe("curriculum registry", () => {
     const clash = defineDomain({ ...domain("rhythm-meter"), number: 1 }, { one: () => evaluation, two: () => evaluation, three: () => evaluation });
 
     expect(() => createCurriculumRegistry([module("phase-proportion"), clash])).toThrow("Duplicate domain number: 1.");
+  });
+
+  it("requires a suggested change that differs from the default and fits its factor", () => {
+    const lessonWith = (suggestedChange: LessonDefinition["suggestedChange"]) => moduleFrom(replaceFirstLesson(domain("timbre-acoustics"), { suggestedChange }));
+
+    expect(() => lessonWith({ factorId: "amount", value: 3 })).not.toThrow();
+    expect(() => lessonWith({ factorId: "missing", value: 3 })).toThrow("unknown factor: missing");
+    for (const value of [1, 4, "2"]) expect(() => lessonWith({ factorId: "amount", value })).toThrow("differs from its default");
+  });
+
+  it("serves checked presentations and rejects a domain that leaves one out", () => {
+    const definition = domain("rhythm-meter");
+    const evaluators = { one: () => evaluation, two: () => evaluation, three: () => evaluation };
+    const silent = { figure: () => ({ kind: "dots" as const, description: "One value.", axis: { label: "x", unit: null, min: 0, max: 1 }, values: [Number.NaN], center: { at: 0, label: "Mean" }, interval: { from: 0, to: 1, label: "Range" } }), sound: () => ({ events: [{ at: 2, duration: 0.1, frequencyHz: 440, gain: 1 }], description: "Late." }) };
+    const registry = createCurriculumRegistry([defineDomain(definition, evaluators, { one: silent, two: silent, three: silent })]);
+
+    expect(registry.presentationFor("rhythm-meter", "missing")).toBeUndefined();
+    expect(() => registry.presentationFor("rhythm-meter", "one")?.figure({})).toThrow("figure.values[0] must be finite");
+    expect(() => registry.presentationFor("rhythm-meter", "one")?.sound({}, 1)).toThrow("inside the playback window");
+    expect(registry.presentationFor("rhythm-meter", "one")?.sound({}, 8)).toMatchObject({ description: "Late." });
+    expect(() => defineDomain(definition, evaluators, { one: silent, two: silent } as never)).toThrow("no presentation for lesson three");
   });
 
   it("rejects a factor-derived protocol seed that names an unknown factor", () => {

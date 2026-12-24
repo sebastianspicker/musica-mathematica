@@ -2,6 +2,7 @@ import typescriptPlugin from "@typescript-eslint/eslint-plugin";
 import typescriptParser from "@typescript-eslint/parser";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
+import { readdirSync } from "node:fs";
 
 const coreRules = {
   "constructor-super": ["error"],
@@ -70,16 +71,10 @@ const coreRules = {
   "valid-typeof": ["error", { requireStringLiterals: false }],
 };
 
-const domainNames = [
-  "ensemble-dynamics",
-  "harmony-geometry",
-  "measurement-inference",
-  "phase-proportion",
-  "pitch-tuning",
-  "probability-form",
-  "rhythm-meter",
-  "timbre-acoustics",
-];
+// Read from disk so that a new domain folder gets its boundary without a change here.
+const domainNames = readdirSync(new URL("./src/domains/", import.meta.url), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && entry.name !== "support")
+  .map((entry) => entry.name);
 
 /**
  * @param {string[]} forbidden
@@ -105,6 +100,9 @@ function restrictImports(forbidden, message, siblingRegexes = []) {
 // Inside src/audio/{analysis,protocol}, `../browser` reaches audio/browser.
 const audioBrowserSiblingImports = ["^(\\.\\./)+browser(/|$)"];
 
+// Inside src/audio/analysis, `../protocol` reaches audio/protocol.
+const audioProtocolSiblingImports = ["^(\\.\\./)+protocol(/|$)"];
+
 const applicationImports = ["app", "ui", "audio", "learning", "domains", "react", "react-dom"];
 const domainImports = ["app", "ui", "audio", "learning", "curriculum/catalog", "react", "react-dom"];
 
@@ -115,9 +113,15 @@ const testHelperImports = {
   message: "Test helpers may be imported only from tests and other test helpers.",
 };
 
+// Domain tests check claim references against the evidence list; domain code may not.
+const domainEvidenceImports = {
+  group: ["**/curriculum/evidence", "**/curriculum/evidence/**"],
+  message: "Domain modules name claims by identifier and do not import the evidence list.",
+};
+
 /**
- * Flat config replaces rule options per file, so the test-helper ban is merged
- * into every layer's `no-restricted-imports` block for non-test files.
+ * Flat config replaces rule options per file, so the bans that spare tests are
+ * merged into every layer's `no-restricted-imports` block for non-test files.
  * @param {any[]} blocks
  */
 function forbidTestHelperImports(blocks) {
@@ -130,10 +134,12 @@ function forbidTestHelperImports(blocks) {
     const rule = block.rules?.["no-restricted-imports"];
     if (!rule || !block.files) return [block];
     const [severity, options] = rule;
+    const isDomain = block.files.some((/** @type {string} */ glob) => glob.startsWith("src/domains/"));
+    const productionOnly = isDomain ? [testHelperImports, domainEvidenceImports] : [testHelperImports];
     return [block, {
       files: block.files,
       ignores: testFileGlobs,
-      rules: { "no-restricted-imports": [severity, { ...options, patterns: [...options.patterns, testHelperImports] }] },
+      rules: { "no-restricted-imports": [severity, { ...options, patterns: [...options.patterns, ...productionOnly] }] },
     }];
   })];
 }
@@ -156,6 +162,16 @@ const browserGlobals = [
   "scrollTo", "queueMicrotask", "postMessage", "ResizeObserver", "IntersectionObserver",
   "MutationObserver", "requestIdleCallback",
 ];
+
+// `no-restricted-imports` does not see `import()` calls or `import("x")` types.
+const dynamicImportSelectors = [
+  { selector: "ImportExpression", message: "Portable layers use static imports, which lint can check against the layer boundaries." },
+  { selector: "TSImportType", message: "Portable layers use static type imports, which lint can check against the layer boundaries." },
+];
+
+// Models must give the same result for the same input.
+const deterministicLayerGlobs = ["src/{domains,shared}/**/*.{ts,tsx}", "src/audio/analysis/**/*.{ts,tsx}"];
+const nondeterminismMessage = "Models are deterministic: take the time or a seeded random source as input.";
 
 /** @param {string[]} names */
 function restrictGlobals(names) {
@@ -193,6 +209,27 @@ export default forbidTestHelperImports([
     rules: { "no-restricted-globals": restrictGlobals([...browserGlobals, "performance"]) },
   },
   {
+    files: portableLayerGlobs,
+    ignores: testFileGlobs,
+    rules: { "no-restricted-syntax": ["error", ...dynamicImportSelectors] },
+  },
+  {
+    files: deterministicLayerGlobs,
+    ignores: [...testFileGlobs, "src/audio/analysis/**/*.bench.ts"],
+    rules: {
+      "no-restricted-properties": ["error",
+        { object: "Math", property: "random", message: nondeterminismMessage },
+        { object: "Date", property: "now", message: nondeterminismMessage },
+        { object: "performance", property: "now", message: nondeterminismMessage },
+      ],
+      // Flat config replaces rule options, so the import selectors are repeated here.
+      "no-restricted-syntax": ["error", ...dynamicImportSelectors, {
+        selector: "NewExpression[callee.name='Date'][arguments.length=0]",
+        message: nondeterminismMessage,
+      }],
+    },
+  },
+  {
     files: ["src/**/*.ts", "src/**/*.tsx"],
     plugins: { "react-hooks": reactHooks },
     rules: {
@@ -225,6 +262,25 @@ export default forbidTestHelperImports([
       "no-undef": "off",
       "no-unused-vars": "off",
       "@typescript-eslint/no-unused-vars": ["error"],
+    },
+  },
+  {
+    // Type-aware: these two layers start promises.
+    files: ["src/{app,audio/browser}/**/*.{ts,tsx}"],
+    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+    rules: {
+      "@typescript-eslint/no-floating-promises": "error",
+      "@typescript-eslint/no-misused-promises": "error",
+    },
+  },
+  {
+    files: ["src/*.{ts,tsx}"],
+    ignores: testFileGlobs,
+    rules: {
+      "no-restricted-imports": restrictImports(
+        ["domains"],
+        "Entry files reach domain content only through the curriculum registry.",
+      ),
     },
   },
   {
@@ -265,6 +321,16 @@ export default forbidTestHelperImports([
     },
   },
   {
+    // Fallback for a domain folder that has no block of its own below.
+    files: ["src/domains/**/*.ts", "src/domains/**/*.tsx"],
+    rules: {
+      "no-restricted-imports": restrictImports(
+        domainImports,
+        "Domain modules may depend only on curriculum, shared utilities, their own domain, and domains/support.",
+      ),
+    },
+  },
+  {
     files: ["src/domains/support/**/*.ts", "src/domains/support/**/*.tsx"],
     rules: {
       "no-restricted-imports": restrictImports(
@@ -293,11 +359,21 @@ export default forbidTestHelperImports([
     },
   },
   {
-    files: ["src/audio/analysis/**/*.ts", "src/audio/analysis/**/*.tsx", "src/audio/protocol/**/*.ts", "src/audio/protocol/**/*.tsx"],
+    files: ["src/audio/analysis/**/*.ts", "src/audio/analysis/**/*.tsx"],
     rules: {
       "no-restricted-imports": restrictImports(
-        ["app", "ui", "learning", "domains", "audio/browser", "react", "react-dom"],
-        "Audio analysis and protocol modules must remain independent of application, UI, learning, domain, and browser-adapter layers.",
+        ["app", "ui", "learning", "domains", "curriculum", "audio/browser", "audio/protocol", "react", "react-dom"],
+        "Audio analysis must remain independent of application, UI, learning, domain, curriculum, protocol, and browser-adapter layers.",
+        [...audioBrowserSiblingImports, ...audioProtocolSiblingImports],
+      ),
+    },
+  },
+  {
+    files: ["src/audio/protocol/**/*.ts", "src/audio/protocol/**/*.tsx"],
+    rules: {
+      "no-restricted-imports": restrictImports(
+        ["app", "ui", "learning", "domains", "curriculum", "audio/browser", "react", "react-dom"],
+        "Audio protocol modules must remain independent of application, UI, learning, domain, curriculum, and browser-adapter layers.",
         audioBrowserSiblingImports,
       ),
     },
@@ -306,8 +382,8 @@ export default forbidTestHelperImports([
     files: ["src/audio/browser/**/*.ts", "src/audio/browser/**/*.tsx"],
     rules: {
       "no-restricted-imports": restrictImports(
-        ["app", "ui", "learning", "domains"],
-        "Browser audio adapters may depend on audio analysis and protocol, but not application layers.",
+        ["app", "ui", "learning", "domains", "curriculum", "react", "react-dom"],
+        "Browser audio adapters may depend on audio analysis and protocol, but not application layers, curriculum, or React.",
       ),
     },
   },

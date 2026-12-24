@@ -21,7 +21,7 @@ kind of evidence they are looking at and what it can support.
 | `definition-or-theorem` | An identity follows from the displayed definitions within the stated input domain. | How someone perceives, prefers, or performs music. |
 | `computed-model-result` | An algorithm produced a value from the recorded inputs, seed, duration, and method. | An observation of musicians, a room, or a network. |
 | `measured-observation` | A local algorithm extracted a feature from a short browser-audio segment. | Calibrated sound pressure level, a diagnosis, or a stable performer trait. |
-| `transcription-hypothesis` | An estimator ranked possible tempo, meter, pitch, or chord labels. | Ground truth or a complete polyphonic score. |
+| `transcription-hypothesis` | An estimator ranked possible tempo, metre, pitch, or chord labels. | Ground truth or a complete polyphonic score. |
 | `empirical-literature` | A study informs the question within its population, task, material, and method. | That the app is validated or the finding applies universally. |
 | `heuristic` | A stated proxy, multiplier, score, or interpretation band helps compare cases. | A validated scale of perception, musical quality, or deployment readiness. |
 | `recommendation` | The interface suggests another inquiry, listening, or rehearsal activity. | That the activity is optimal or improves learning by itself. |
@@ -47,86 +47,57 @@ hear, intend, and do.
 
 ### Implemented equation
 
-The lesson evaluator simulates eight seconds with a default integration step
-of `0.01 s`. The lower-level simulation function also accepts an explicit
-deterministic step size; the exported fixed-step driver uses `0.01 s`.
-
-Delay handling:
-
-- Configured delays are read from the fixed-step history at 10 ms resolution, so
-  a delay that is not a multiple of 10 ms uses the next older stored state (a
-  55 ms delay acts like 60 ms).
-- Delays are read with a zero-order hold on the 10 ms grid.
-- Jitter is clipped at zero delay, which raises the mean delay when jitter
-  exceeds latency (latency 0, jitter 80 ms gives a mean of about 17 ms).
-- Before the first delay has elapsed a musician hears the source's current phase.
-
-For oscillator `i`, the implemented equation is:
+The lessons simulate eight seconds in steps of `0.01 s`:
 
 ```text
 d theta_i / dt = omega_i
-  + [m_peer(texture) * rho_jitter / sqrt(d_i)]
-      sum_(j -> i) K_ji sin(wrap(theta_j(t - tau_eff,ji(t)) - theta_i(t)))
-  + C * m_click(texture)
-      sin(wrap(Omega_click * t - theta_i(t)))
+  + [K * g(J) / sqrt(d_i)]
+      sum_(j -> i) A_ij sin(theta_j(t - tau_ij(t)) - theta_i(t))
+  + C sin(Omega_click * t - theta_i(t))
+
+g(J) = 1 / (1 + J / 20 ms)
 ```
 
 Several choices distinguish this implementation from the reference equation:
 
-- it normalizes the incoming peer term by `sqrt(d_i)`, not by `d_i` or `N`;
-- topology sets `K_ji`: all-to-all, leader–follower, or paired sections, with
-  cross-section edges multiplied by `0.35`;
-- repertoire texture changes natural-tempo spread, peer coupling, click
-  coupling, the illustrative latency budget, and jitter reliability;
-- effective delay adds deterministic, smoothly interpolated pseudo-jitter in
-  `25 ms` control frames and clamps delay at zero;
-- jitter also applies a separate heuristic reliability multiplier; and
+- it normalizes the incoming peer term by `sqrt(d_i)`, where `d_i` is the number of
+  players heard, not by `d_i` or `N`;
+- topology sets `A_ij`: everyone hears everyone, followers hear one leader, or
+  sections of two neighbouring players hear each other fully and all others
+  with weight `0.35`;
+- natural tempos are spread unevenly around the nominal tempo and shuffled with a
+  fixed seed; the leader has the tempo nearest the middle;
+- delay variation `J` moves each listening path's delay by a smooth, repeatable
+  pseudo-random amount of at most `J`, in `25 ms` control frames, and never below
+  zero. A variation larger than the delay therefore raises the mean delay;
+- delay variation also weakens the pull by `g(J)`, which is one half at 20 ms. This is
+  a teaching heuristic and has not been fitted to data;
 - external click forcing is a separate sinusoidal term, not another peer.
 
-The texture multipliers below are part of the calculation. They are teaching
-heuristics and have not been fitted to performer or repertoire data.
+Delays are read from the stored phases by linear interpolation. Before the start,
+every player is taken to have run at their own tempo, so a delayed phase exists
+from the first step.
 
-| Texture | Tempo spread | Peer | Click | Latency budget | Jitter penalty |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| pulse | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
-| drone | 0.45 | 0.45 | 0.25 | 1.80 | 0.50 |
-| call–response | 0.75 | 0.70 | 0.60 | 1.35 | 0.70 |
-| rubato | 0.55 | 0.65 | 0.25 | 1.45 | 0.80 |
-| dense rhythm | 1.25 | 1.20 | 1.25 | 0.62 | 1.70 |
-
-For configured jitter `j` and delay `tau`, the reliability term is:
-
-```text
-rho_jitter = max(0.08,
-                 1 - [j / max(tau, 0.01)]
-                     * 1.35 * m_jitterPenalty(texture))
-```
-
-Jitter therefore changes both the effective delay and the coupling reliability.
-This lets students explore a stressed model. It does not reproduce a specific
-audio codec, network, nervous system, or rehearsal.
+The model does not reproduce a specific audio codec, network, nervous system, or
+rehearsal.
 
 ### Reading the ensemble results
+
+All readings average seconds 4 to 8 of the simulation, after the start has worn off.
 
 - The order parameter `r = |N^-1 sum_j exp(i theta_j)|` measures phase
   concentration inside this model. `r = 1` is phase alignment, not musical
   quality.
 - Circular phase spread is the root-mean-square shortest angular distance from
   the model mean phase.
-- `phaseSpreadEquivalentMs` divides simulated angular spread by the current
-  mean natural angular frequency. It is a period-equivalent conversion, not a
-  measured onset error or route latency.
-- Leader-to-follower lag and section coherences are graph-specific computed
-  values and appear only when their graph makes them meaningful.
-- Peer-coupling share is `K / (K + C)` after non-negative clamping. It describes
-  configured strengths, not the fraction of human attention assigned to peers.
+- Spread in time converts that angle to milliseconds at the nominal tempo. It is not
+  a measured onset error or route latency.
+- The peers' share of the possible pull is `P / (P + C)` with
+  `P = K g(J) sqrt(d_i)`. It describes configured strengths, not the fraction of
+  human attention assigned to peers.
 
-The illustrative phase budget begins with `pi / (2 omega)`, equivalent to
-`15 / BPM` seconds, and multiplies it by the texture budget above. The labels
-are `plausible` below a delay/budget ratio of `0.55`, `fragile` from `0.55`, and
-`unstable` from `0.85`. These bands are teaching
-heuristics, not universal mouth-to-ear delay limits or criteria for accepting
-a network deployment.
+The app gives no verdict on a delay: no value marks a rehearsal or a network as
+suitable.
 
 ### Omitted phenomena
 
@@ -153,6 +124,11 @@ its musical interpretation:
   tuning, consonance, timbre, or form.
 - Seeded sequences make chance lessons reproducible; a finite realization is
   not the same thing as its generating distribution.
+- Metre scores in the rhythm lessons are corrected for chance: 0 means that onsets
+  fall on the beats no more often than chance would put them there, and 1 that all
+  of them do.
+- The 95% interval in Provenance and Uncertainty uses Student's t. The samples come
+  from a uniform distribution, so its coverage is approximate.
 - Median inter-onset interval is a transparent tempo estimator that can fail
   under subdivisions, missing events, tempo change, expressive timing, and
   onset-detector error.
@@ -179,14 +155,16 @@ All audio-derived values are `uncalibrated`:
 - YIN estimates monophonic periodicity and reports a confidence value; it
   cannot identify every note in a recording;
 - spectral flux proposes onsets; autocorrelation proposes tempo; repeated
-  accent agreement proposes meter; and chroma-template similarity proposes up
+  accent agreement proposes metre; and chroma-template similarity proposes up
   to three major, minor, or no-chord labels;
+- timbre values leave out frames more than 30 dB below the loudest one, because
+  silence and noise have a spectrum too;
 - no full polyphonic transcription, source separation, score alignment, SPL
   calibration, or latency calibration is implemented.
 
 Recorded audio is marked non-deterministic. Recorded-Onset Hypotheses is the
-only lesson that saves audio-derived A/B comparisons. Each comparison requires
-a fresh analysis with one exposed analysis setting changed and the source and
+only lesson that saves audio-derived A/B comparisons. Each comparison uses the
+same recording twice, with one exposed analysis setting changed and the
 frame settings held constant. Chord and time-varying-timbre audio views provide
 additional observations; they do not form causal portfolio comparisons.
 

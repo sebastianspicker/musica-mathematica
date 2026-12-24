@@ -9,6 +9,10 @@
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
     "strict": true,
+    "noImplicitOverride": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
@@ -18,5 +22,5 @@
     "jsx": "react-jsx"
   },
   "include": ["src", "benchmarks/*.tsx"],
-  "exclude": ["src/**/*.build.test.ts"]
+  "exclude": ["src/**/*.build.test.ts", "src/curriculum/evaluator-golden.test.ts"]
 }

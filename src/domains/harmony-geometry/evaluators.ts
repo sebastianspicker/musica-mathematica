@@ -1,11 +1,11 @@
 import type { EvaluationOutput, FactorValue } from "../../curriculum/contracts";
+import { pitchClassNames, scoreChords, triadPitchClasses, type TriadQuality } from "../../shared/harmony/chroma";
 import {
   axes,
   readBoolean,
   readNumber,
   observable,
   result,
-  signed,
   readString,
   SYNTHETIC_PROVENANCE,
 } from "../support/evaluation";
@@ -13,163 +13,186 @@ import {
   intervalClassVector,
   invertPitchClasses,
   minimalVoiceLeading,
+  normalizePitchClass,
   shortestPath,
   transposePitchClasses,
 } from "./model";
 
-const pitchClassSets: Readonly<Record<string, readonly number[]>> = {
-  major: [0, 4, 7],
-  minor: [0, 3, 7],
-  quartal: [0, 5, 10],
-  "whole-tone": [0, 2, 4, 6],
-};
+type Factors = Readonly<Record<string, FactorValue>>;
 
-export function evaluatePitchClass(factors: Readonly<Record<string, FactorValue>>): EvaluationOutput {
-  const source = pitchClassSets[readString(factors, "set")] ?? pitchClassSets.major;
-  const axis = Math.round(readNumber(factors, "axis"));
+/** Name of a pitch, whatever its octave. */
+export const noteName = (pitch: number): string => pitchClassNames[normalizePitchClass(pitch)];
+export const noteNames = (pitches: readonly number[]): string => pitches.map(noteName).join(" ");
+
+const pitchClassSets = new Map<string, readonly number[]>([
+  ["major", [0, 4, 7]],
+  ["minor", [0, 3, 7]],
+  ["quartal", [0, 5, 10]],
+  ["whole-tone", [0, 2, 4, 6]],
+]);
+
+/** The chosen set and its image. `images` pairs with `source` and keeps the direction of each move for the ear. */
+export function pitchClassTransformation(factors: Factors) {
+  const set = readString(factors, "set");
+  const source = pitchClassSets.get(set);
+  if (!source) throw new RangeError(`Unknown pitch-class set ${set}.`);
+  const index = Math.round(readNumber(factors, "axis"));
   const inverted = readBoolean(factors, "invert");
-  const transformed = inverted ? invertPitchClasses(source, axis) : transposePitchClasses(source, axis);
-  const transformedVector = intervalClassVector(transformed);
+  const mapped = inverted ? invertPitchClasses(source, index) : transposePitchClasses(source, index);
+  return {
+    source,
+    index,
+    inverted,
+    mapped,
+    images: source.map((pitch) => (inverted ? index - pitch : index + pitch)),
+    transformed: [...mapped].sort((left, right) => left - right),
+  };
+}
+
+const vectorText = (pitchClasses: readonly number[]): string => `⟨${intervalClassVector(pitchClasses).join(" ")}⟩`;
+
+export function evaluatePitchClass(factors: Factors): EvaluationOutput {
+  const { source, index, inverted, mapped, transformed } = pitchClassTransformation(factors);
+  const same = transformed.join() === source.join();
   return result({
-    headline: "Pitch-class transformation",
-    result: `{${transformed.join(", ")}}`,
+    headline: inverted ? `Inversion with index ${index}` : `Transposition up ${index} ${index === 1 ? "semitone" : "semitones"}`,
+    result: `${noteNames(source)} becomes ${noteNames(transformed)}`,
     observables: [
-      observable({ id: "source", label: "Source set", value: `{${source.join(", ")}}`, unit: null, claimId: "math.identity" }),
-      observable({ id: "transformed", label: "Transformed set", value: `{${transformed.join(", ")}}`, unit: null, claimId: "math.identity" }),
-      observable({ id: "icv", label: "Interval-class vector", value: `<${transformedVector.join(",")}>`, unit: null, claimId: "math.identity" }),
-    ],
-    trace: transformed.map((pitchClass) => ({ x: pitchClass, y: 1, series: inverted ? "Inverted set" : "Transposed set" })),
-    visualKind: "phase",
-    annotation: "Pitch-class invariance does not preserve register, voicing, tonal function, or expressive context.",
-    traceAxes: axes("Pitch class", "mod 12", "Set membership", null),
-  });
-}
-
-const chordPitchClasses: Readonly<Record<string, readonly number[]>> = {
-  C: [0, 4, 7], G: [7, 11, 2], F: [5, 9, 0], Am: [9, 0, 4], Em: [4, 7, 11], Dm: [2, 5, 9],
-};
-
-const chordNames = ["C", "G", "F", "Am", "Em", "Dm"] as const;
-const chordRootPitchClasses: Readonly<Record<(typeof chordNames)[number], number>> = {
-  C: 0, G: 7, F: 5, Am: 9, Em: 4, Dm: 2,
-};
-
-function knownChordName(value: string, fallback: (typeof chordNames)[number]): (typeof chordNames)[number] {
-  return chordNames.includes(value as (typeof chordNames)[number])
-    ? value as (typeof chordNames)[number]
-    : fallback;
-}
-
-function undirectedEdges(
-  pairs: readonly Readonly<{ from: string; to: string; weight: number }>[],
-): readonly Readonly<{ from: number; to: number; weight: number }>[] {
-  return pairs.flatMap((pair) => {
-    const from = chordNames.indexOf(pair.from as (typeof chordNames)[number]);
-    const to = chordNames.indexOf(pair.to as (typeof chordNames)[number]);
-    if (from < 0 || to < 0) throw new RangeError("Chord graph includes an unknown chord.");
-    return [
-      { from, to, weight: pair.weight },
-      { from: to, to: from, weight: pair.weight },
-    ];
-  });
-}
-
-function graphEdges(graphFamily: string): readonly Readonly<{ from: number; to: number; weight: number }>[] {
-  if (graphFamily === "tonnetz") {
-    return undirectedEdges([
-      { from: "C", to: "Am", weight: 1 },
-      { from: "C", to: "Em", weight: 1 },
-      { from: "G", to: "Em", weight: 1 },
-      { from: "F", to: "Am", weight: 1 },
-      { from: "F", to: "Dm", weight: 1 },
-    ]);
-  }
-
-  const edges: { from: number; to: number; weight: number }[] = [];
-  for (let from = 0; from < chordNames.length; from += 1) {
-    for (let to = from + 1; to < chordNames.length; to += 1) {
-      const difference = Math.abs(chordRootPitchClasses[chordNames[from]] - chordRootPitchClasses[chordNames[to]]);
-      const weight = Math.min(difference, 12 - difference);
-      edges.push({ from, to, weight }, { from: to, to: from, weight });
-    }
-  }
-  return edges;
-}
-
-function graphPathCost(path: readonly number[], edges: readonly Readonly<{ from: number; to: number; weight: number }>[]): number {
-  return path.slice(1).reduce((cost, node, index) => {
-    const edge = edges.find((candidate) => candidate.from === path[index] && candidate.to === node);
-    if (!edge) throw new RangeError("Shortest path contains a missing edge.");
-    return cost + edge.weight;
-  }, 0);
-}
-
-export function evaluateVoiceLeading(factors: Readonly<Record<string, FactorValue>>): EvaluationOutput {
-  const chordAName = knownChordName(readString(factors, "chordA"), "C");
-  const chordBName = knownChordName(readString(factors, "chordB"), "Am");
-  const chordA = chordPitchClasses[chordAName];
-  const chordB = chordPitchClasses[chordBName];
-  const graphFamily = readString(factors, "metric");
-  const voiceLeading = minimalVoiceLeading(chordA, chordB);
-  const moves = voiceLeading.moves.map((move) => `${move.from}->${move.to} (${signed(move.semitones, 0)})`).join("; ");
-  const graph = graphEdges(graphFamily);
-  const graphPath = shortestPath(chordNames.length, graph, chordNames.indexOf(chordAName), chordNames.indexOf(chordBName));
-  if (!graphPath) throw new RangeError("Selected graph does not connect the selected chords.");
-  const graphPathNames = graphPath.map((node) => chordNames[node]);
-  const graphCost = graphPathCost(graphPath, graph);
-  return result({
-    headline: "Minimum assignment",
-    result: `${voiceLeading.distance} total semitones`,
-    observables: [
-      observable({ id: "distance", label: "Circular voice-leading distance", value: voiceLeading.distance, unit: "semitones", claimId: "model.deterministic", precision: 0 }),
-      observable({ id: "moves", label: "Assigned moves", value: moves, unit: null, claimId: "model.deterministic" }),
-      observable({ id: "graph", label: "Selected chord graph", value: graphFamily === "tonnetz" ? "P/L/R triadic graph" : "Chromatic root-distance graph", unit: null, claimId: "heuristic.transparent" }),
-      observable({ id: "graphPath", label: "Shortest graph path", value: graphPathNames.join(" → "), unit: "chords", claimId: "model.deterministic" }),
-      observable({ id: "graphCost", label: "Shortest graph-path cost", value: graphCost, unit: graphFamily === "tonnetz" ? "P/L/R transformations" : "root semitones", claimId: "model.deterministic", precision: 0 }),
+      observable({ id: "transformed", label: "New notes", value: `${noteNames(transformed)} (${transformed.join(", ")})`, unit: null, claimId: "math.identity" }),
+      observable({ id: "mapping", label: "Where each note goes", value: source.map((pitch, position) => `${noteName(pitch)} → ${noteName(mapped[position])}`).join(" · "), unit: null, claimId: "math.identity" }),
+      observable({ id: "sourceVector", label: "Interval-class vector before", value: vectorText(source), unit: null, claimId: "math.identity" }),
+      observable({ id: "transformedVector", label: "Interval-class vector after", value: vectorText(transformed), unit: null, claimId: "math.identity" }),
+      observable({ id: "sameSet", label: "Same notes as before", value: same ? "yes" : "no", unit: null, claimId: "math.identity" }),
     ],
     trace: [
-      ...voiceLeading.moves.flatMap((move) => [
-        { x: move.from, y: move.fromIndex, series: "Source voices" },
-        { x: move.to, y: move.fromIndex, series: "Target voices" },
-      ]),
-      ...graphPath.map((node, index) => ({ x: index, y: chordRootPitchClasses[chordNames[node]], series: "Shortest graph path (root pitch class)" })),
+      ...source.map((pitchClass) => ({ x: pitchClass, y: 0, series: "Source set" })),
+      ...transformed.map((pitchClass) => ({ x: pitchClass, y: 1, series: inverted ? "Inverted set" : "Transposed set" })),
     ],
-    visualKind: "network",
-    annotation: "The graph path is defined only over the six displayed triads; equal-sized pitch-class assignments omit register, doubling, fingering, orchestration, and tonal syntax.",
-    traceAxes: axes("Pitch class or graph step", "mod 12 / steps", "Voice index or root pitch class", "index / mod 12"),
+    visualKind: "phase",
+    annotation: "A vector counts the note pairs that lie 1, 2, 3, 4, 5 and 6 semitones apart. Pitch classes leave out octave, voicing, spelling and harmonic function.",
+    traceAxes: axes("Pitch class", null, "Set (0 = source, 1 = result)", null),
   });
 }
 
-function chordScores(root: number, quality: string, ambiguity: number): readonly { label: string; score: number }[] {
-  const names = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
-  const intended = `${names[root]} ${quality}`;
-  const alternatives = [
-    { label: intended, score: Math.max(0.2, 1 - 0.55 * ambiguity) },
-    { label: `${names[(root + (quality === "major" ? 9 : 3)) % 12]} ${quality === "major" ? "minor" : "major"}`, score: 0.22 + 0.45 * ambiguity },
-    { label: ambiguity > 0.65 ? "no chord" : `${names[(root + 7) % 12]} major`, score: 0.12 + 0.35 * ambiguity },
-  ];
-  return alternatives.sort((left, right) => right.score - left.score);
+const chordPitchClasses = new Map<string, readonly number[]>([
+  ["C", [0, 4, 7]], ["G", [7, 11, 2]], ["F", [5, 9, 0]], ["Am", [9, 0, 4]], ["Em", [4, 7, 11]], ["Dm", [2, 5, 9]],
+]);
+const chordNames = [...chordPitchClasses.keys()];
+
+type ChordEdge = Readonly<{ from: string; to: string; operation: string }>;
+
+/** All pairs among the six triads that differ in one note; none of them is a P pair. */
+const oneNoteChanges: readonly ChordEdge[] = [
+  { from: "Dm", to: "F", operation: "R" },
+  { from: "F", to: "Am", operation: "L" },
+  { from: "Am", to: "C", operation: "R" },
+  { from: "C", to: "Em", operation: "L" },
+  { from: "Em", to: "G", operation: "R" },
+];
+const fifthChain = ["F", "C", "G", "Dm", "Am", "Em"];
+const fifthSteps: readonly ChordEdge[] = fifthChain.slice(1).map((to, index) => ({ from: fifthChain[index], to, operation: "fifth" }));
+
+function chordNotes(name: string): readonly number[] {
+  const notes = chordPitchClasses.get(name);
+  if (!notes) throw new RangeError(`Unknown chord ${name}.`);
+  return notes;
 }
 
-export function evaluateChordHypotheses(factors: Readonly<Record<string, FactorValue>>): EvaluationOutput {
-  const root = Math.round(readNumber(factors, "root"));
-  const quality = readString(factors, "quality");
-  const ambiguity = readNumber(factors, "ambiguity");
-  const ranked = chordScores(root, quality, ambiguity);
+/** Both kinds of closeness between the chosen chords: smallest voice movement and steps in the chosen graph. */
+export function chordProximity(factors: Factors) {
+  const chordA = readString(factors, "chordA");
+  const chordB = readString(factors, "chordB");
+  const oneNote = readString(factors, "metric") === "tonnetz";
+  const edges = oneNote ? oneNoteChanges : fifthSteps;
+  const voiceLeading = minimalVoiceLeading(chordNotes(chordA), chordNotes(chordB));
+  const links = edges.flatMap((edge) => {
+    const from = chordNames.indexOf(edge.from);
+    const to = chordNames.indexOf(edge.to);
+    return [{ from, to, weight: 1 }, { from: to, to: from, weight: 1 }];
+  });
+  const nodes = shortestPath(chordNames.length, links, chordNames.indexOf(chordA), chordNames.indexOf(chordB));
+  if (!nodes) throw new RangeError("The chord graph does not connect the chosen chords.");
+  return { chordA, chordB, oneNote, edges, voiceLeading, path: nodes.map((node) => chordNames[node]) };
+}
+
+/** Describes a path with its operations, for example "C –L→ Em –R→ G". */
+export function pathText(path: readonly string[], edges: readonly ChordEdge[]): string {
+  if (path.length === 1) return `${path[0]}, no step needed`;
+  return path.reduce((text, chord, index) => {
+    const previous = path[index - 1];
+    const edge = edges.find(({ from, to }) => (from === previous && to === chord) || (from === chord && to === previous));
+    if (!edge) throw new RangeError(`No step leads from ${previous} to ${chord}.`);
+    return `${text} –${edge.operation}→ ${chord}`;
+  });
+}
+
+export const semitoneText = (count: number): string => `${count} ${count === 1 ? "semitone" : "semitones"}`;
+
+/** Describes one voice, for example "G → A, up 2 semitones". */
+export function moveText(move: Readonly<{ from: number; to: number; semitones: number }>): string {
+  if (move.semitones === 0) return `${noteName(move.from)} stays`;
+  return `${noteName(move.from)} → ${noteName(move.to)}, ${move.semitones > 0 ? "up" : "down"} ${semitoneText(Math.abs(move.semitones))}`;
+}
+
+export function evaluateVoiceLeading(factors: Factors): EvaluationOutput {
+  const { chordA, chordB, oneNote, edges, voiceLeading, path } = chordProximity(factors);
   return result({
-    headline: "Ranked chord hypotheses (illustrative scores)",
-    result: `${ranked[0].label} (${ranked[0].score.toFixed(2)})`,
-    observables: ranked.map((candidate, index) => observable({
-      id: `chord${index + 1}`,
-      label: `Hypothesis ${index + 1}`,
-      value: `${candidate.label} · ${candidate.score.toFixed(2)}`,
-      unit: null,
-      claimId: "heuristic.transparent",
-    })),
-    trace: ranked.map((candidate, index) => ({ x: index + 1, y: candidate.score, series: candidate.label })),
+    headline: `From ${chordA} to ${chordB}`,
+    result: `${semitoneText(voiceLeading.distance)} of movement in total`,
+    observables: [
+      observable({ id: "distance", label: "Smallest total voice movement", value: voiceLeading.distance, unit: voiceLeading.distance === 1 ? "semitone" : "semitones", claimId: "model.deterministic", precision: 0 }),
+      observable({ id: "graphCost", label: oneNote ? "One-note changes between the chords" : "Steps of a fifth between roots", value: path.length - 1, unit: null, claimId: "model.deterministic", precision: 0 }),
+      observable({ id: "moves", label: "Voice by voice", value: voiceLeading.moves.map(moveText).join(" · "), unit: null, claimId: "model.deterministic" }),
+      observable({ id: "graphPath", label: "Shortest path in the graph", value: pathText(path, edges), unit: null, claimId: "model.deterministic" }),
+      observable({ id: "ties", label: "Other ways with the same movement", value: voiceLeading.ties, unit: null, claimId: "model.deterministic", precision: 0 }),
+    ],
+    trace: voiceLeading.moves.flatMap((move) => [
+      { x: 0, y: move.from, series: `Voice starting on ${noteName(move.from)}` },
+      { x: 1, y: move.from + move.semitones, series: `Voice starting on ${noteName(move.from)}` },
+    ]),
+    visualKind: "network",
+    annotation: "Only these six triads belong to the graph, and voices may cross octaves freely. Register, doubling, fingering and harmonic function are left out.",
+    traceAxes: axes("Chord (0 = first, 1 = second)", null, "Pitch above C", "semitones"),
+  });
+}
+
+/** A triad whose strength is partly spread evenly over all pitch classes, and the chord labels it matches best. */
+export function rankedChords(factors: Factors) {
+  const root = Math.round(readNumber(factors, "root"));
+  const quality: TriadQuality = readString(factors, "quality") === "minor" ? "minor" : "major";
+  const ambiguity = readNumber(factors, "ambiguity");
+  const triad = triadPitchClasses(root, quality);
+  const chroma = pitchClassNames.map((_, pitchClass) => (triad.includes(pitchClass) ? (1 - ambiguity) / 3 : 0) + ambiguity / 12);
+  const ranked = scoreChords(chroma)
+    // Rounding keeps equal scores equal, so that ties are ordered by name.
+    .map(({ label, score }) => ({ label, score: Math.round(score * 1e9) / 1e9 }))
+    .sort((left, right) => right.score - left.score || left.label.localeCompare(right.label));
+  return { name: `${noteName(root)} ${quality}`, triad, chroma, ranked };
+}
+
+export function evaluateChordHypotheses(factors: Factors): EvaluationOutput {
+  const { chroma, ranked } = rankedChords(factors);
+  const labelled = (position: number): string => {
+    const { label, score } = ranked[position];
+    const tied = ranked.filter((candidate) => candidate.score === score).length - 1;
+    return `${label} · ${score.toFixed(2)}${tied > 0 ? ` (tied with ${tied} others)` : ""}`;
+  };
+  const chord = (position: number, label: string) => (
+    observable({ id: `chord${position + 1}`, label, value: labelled(position), unit: null, claimId: "heuristic.transparent" })
+  );
+  return result({
+    headline: "Best-matching label",
+    result: `${ranked[0].label}, score ${ranked[0].score.toFixed(2)}`,
+    observables: [
+      chord(0, "First label and score"),
+      observable({ id: "gap", label: "Gap between first and second score", value: ranked[0].score - ranked[1].score, unit: null, claimId: "heuristic.transparent", precision: 3 }),
+      chord(1, "Second label and score"),
+      chord(2, "Third label and score"),
+    ],
+    trace: chroma.map((strength, pitchClass) => ({ x: pitchClass, y: strength, series: "Chroma" })),
     visualKind: "spectrum",
-    annotation: "The scores are an illustrative teaching fixture driven by the ambiguity factor, not computed from audio templates; they rank three labels only. They do not encode inversion, function, voicing, or a full score.",
-    traceAxes: axes("Hypothesis rank", null, "Illustrative score", null),
+    annotation: "Scores run from 0 to 1. The templates give the root 1, the third 0.8, the fifth 0.7 and every other note 0.05; the no-chord score is higher the more evenly the strength is spread. Inversion, voicing and harmonic function are left out.",
+    traceAxes: axes("Pitch class (0 = C)", null, "Share of strength", null),
     provenance: SYNTHETIC_PROVENANCE,
   });
 }

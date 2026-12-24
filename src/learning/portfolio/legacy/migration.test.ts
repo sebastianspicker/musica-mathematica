@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LegacyEnsembleConfig, LegacyEnsembleMetrics, LessonAttemptV1 } from "./schema";
-import { legacyLessonMapping, migrateLessonAttemptV1 } from "./migration";
+import { legacyLessonMapping, migrateLegacyJson, migrateLessonAttemptV1 } from "./migration";
+import { isLessonAttemptV1 } from "./validate";
 import { testCurriculum } from "../curriculumFixture.test-helper";
 
 const timestamp = "2026-08-28T10:00:00.000Z";
@@ -44,6 +45,12 @@ function legacyAttemptFixture(lessonId: string, config: LegacyEnsembleConfig): L
   };
 }
 
+const convert = (...input: Parameters<typeof migrateLessonAttemptV1>) => {
+  const migrated = migrateLessonAttemptV1(...input);
+  if (!migrated) throw new Error("The record was not converted.");
+  return migrated;
+};
+
 describe("legacy migration", () => {
   it.each([
     ["lock-in", "lock-in-and-order", { musicianCount: 8, tempoBpm: 104, tempoSpreadBpm: 12, couplingStrength: 0.18 }, legacyConfigFixture],
@@ -59,7 +66,7 @@ describe("legacy migration", () => {
     expectedFactors,
     config,
   ) => {
-    const migrated = migrateLessonAttemptV1(
+    const migrated = convert(
       legacyAttemptFixture(legacyLessonId, config as LegacyEnsembleConfig),
       testCurriculum,
       timestamp,
@@ -67,7 +74,9 @@ describe("legacy migration", () => {
     const trial = Object.values(migrated.attempts)[0]?.trials[0];
 
     expect(migrated.active.lessonId).toBe(lessonId);
-    expect(trial?.factors).toEqual(expectedFactors);
+    expect(Object.fromEntries(Object.entries(trial?.factors ?? {}).filter(([id]) => !id.startsWith("v1.")))).toEqual(expectedFactors);
+    expect(trial?.factors).toMatchObject(Object.fromEntries(Object.entries(config).map(([id, value]) => [`v1.${id}`, value])));
+    expect(trial?.provenance.method.includes("click track shown as all-to-all")).toBe(false);
     expect(trial?.protocolId).toContain(".legacy-v1");
     expect(trial?.provenance.method).toContain("ensembleCouplingLab.learning.v1");
   });
@@ -86,7 +95,42 @@ describe("legacy migration", () => {
       timestamp,
     );
 
-    expect(migrated).toEqual({ version: 2, active: { labId: "phase-proportion", lessonId: "from-bpm-to-period" }, attempts: {} });
+    expect(migrated).toBeUndefined();
+  });
+
+  it("keeps the original condition of a click-track run that the lesson cannot show", () => {
+    const config = { ...legacyConfigFixture, topology: "click-track", clickTrackStrength: 2.4 } as const;
+    const trial = Object.values(convert(legacyAttemptFixture("latency", config), testCurriculum, timestamp).attempts)[0]?.trials[0];
+    expect(trial?.factors).toMatchObject({ topology: "all-to-all", "v1.topology": "click-track", "v1.clickTrackStrength": 2.4 });
+    expect(trial?.provenance.method).toContain("click track shown as all-to-all");
+  });
+
+  it.each(["constructor", "__proto__", "never-existed"])("does not convert a record of the unknown lesson %s", (lessonId) => {
+    expect(migrateLessonAttemptV1(legacyAttemptFixture(lessonId, legacyConfigFixture), testCurriculum, timestamp)).toBeUndefined();
+  });
+
+  it("counts runs whose settings are outside today's limits", () => {
+    const attempt = legacyAttemptFixture("lock-in", legacyConfigFixture);
+    const runs = [...attempt.runs, { ...attempt.runs[0]!, id: "Too fast", config: { ...legacyConfigFixture, tempoBpm: 5000 } }];
+    const migrated = migrateLegacyJson(JSON.stringify({ ...attempt, runs }), testCurriculum, timestamp);
+    expect(migrated?.droppedRuns).toBe(1);
+    expect(Object.values(migrated?.portfolio.attempts ?? {})[0]?.trials.map((trial) => trial.id)).toEqual(["Legacy run"]);
+  });
+
+  const valid = legacyAttemptFixture("lock-in", legacyConfigFixture);
+  const run = valid.runs[0]!;
+  it.each([
+    ["another version", { ...valid, version: 2 }],
+    ["an unknown stage", { ...valid, stage: "finished" }],
+    ["a stage without its prediction", { ...valid, prediction: undefined }],
+    ["compare with one run", { ...valid, stage: "compare" }],
+    ["a run without a duration", { ...valid, runs: [{ ...run, durationSeconds: 0 }] }],
+    ["an unknown topology", { ...valid, runs: [{ ...run, config: { ...run.config, topology: "ring" } }] }],
+    ["a reading outside its range", { ...valid, runs: [{ ...run, metrics: { ...run.metrics, coherence: 2 } }] }],
+  ])("refuses %s", (_name, record) => {
+    expect(isLessonAttemptV1(valid)).toBe(true);
+    expect(isLessonAttemptV1(record)).toBe(false);
+    expect(migrateLegacyJson(JSON.stringify(record), testCurriculum, timestamp)).toBeUndefined();
   });
 
   it("pins the legacy lesson mapping", () => {

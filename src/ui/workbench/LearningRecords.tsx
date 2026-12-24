@@ -1,9 +1,10 @@
 import type { ReactElement } from "react";
 import type { LessonDefinition } from "../../curriculum/contracts";
-import { lessonStages } from "../../learning/stages";
-import { attemptKey, type LessonAttemptV2 } from "../../learning/portfolio/schema";
+import { hasWork } from "../../learning/portfolio/aggregate";
 import type { PortfolioPersistenceStatus } from "../../learning/portfolio/repository";
+import { attemptKey, type LessonAttemptV2 } from "../../learning/portfolio/schema";
 import { InterfaceIcon } from "../Icon";
+import { isPlainClick, StageProgress } from "./CurriculumRail";
 
 type LearningRecordsProps = Readonly<{
   lessons: readonly LessonDefinition[];
@@ -12,29 +13,43 @@ type LearningRecordsProps = Readonly<{
   onNavigate: (lesson: LessonDefinition) => void;
 }>;
 
-export function LearningRecords(props: LearningRecordsProps): ReactElement {
-  const started = props.lessons.flatMap((lesson) => {
-    const attempt = props.attempts[attemptKey(lesson.domainId, lesson.id)];
-    return attempt && attempt.stage !== "orient" ? [{ lesson, attempt }] : [];
-  });
-  if (started.length === 0) return <p className="mm-learning-empty">No inquiries started yet. Choose a lesson and begin with a prediction.</p>;
-  return <ul className="mm-learning-records">{started.map(({ lesson, attempt }) => <li key={attemptKey(lesson.domainId, lesson.id)}>
-    <a href={props.lessonHref(lesson)} onClick={() => props.onNavigate(lesson)}>
-      <span>{lesson.title}</span>
-      <span className="mm-learning-records__stage">{attempt.stage} · {lessonStages.indexOf(attempt.stage) + 1} of {lessonStages.length}</span>
-    </a>
-    <span>{attempt.trials.length} recorded {attempt.trials.length === 1 ? "run" : "runs"}</span>
-  </li>)}</ul>;
+/** Lessons with work in them: unfinished ones first, each group with the latest on top. */
+export function LearningRecords({ attempts, lessonHref, lessons, onNavigate }: LearningRecordsProps): ReactElement {
+  const started = lessons
+    .flatMap((lesson) => {
+      const attempt = attempts[attemptKey(lesson.domainId, lesson.id)];
+      return attempt && hasWork(attempt) ? [{ lesson, attempt }] : [];
+    })
+    .sort((left, right) => Number(left.attempt.stage === "debrief") - Number(right.attempt.stage === "debrief") || right.attempt.updatedAt.localeCompare(left.attempt.updatedAt));
+  if (started.length === 0) return <p className="mm-lead">Nothing started yet. Choose a lesson and begin with a prediction.</p>;
+  return (
+    <ul className="mm-records">
+      {started.map(({ lesson, attempt }) => (
+        <li key={attemptKey(lesson.domainId, lesson.id)}>
+          <a href={lessonHref(lesson)} onClick={(event) => { if (isPlainClick(event)) onNavigate(lesson); }}>{lesson.title}</a>
+          <StageProgress stage={attempt.stage} />
+          <span>{attempt.trials.length} recorded {attempt.trials.length === 1 ? "run" : "runs"}</span>
+          {attempt.prediction ? <p className="mm-written">{attempt.prediction}</p> : null}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
+const statusLabels: Readonly<Record<PortfolioPersistenceStatus, string>> = {
+  saved: "Saved in this browser",
+  "not-needed": "Nothing to save yet",
+  disabled: "Automatic saving is off",
+  failed: "Not saved",
+  unavailable: "This browser is not saving your work",
+};
+
+export const isStorageProblem = (status: PortfolioPersistenceStatus): boolean => status !== "saved" && status !== "not-needed";
+
 export function PortfolioStatus({ status, demoMode }: Readonly<{ status: PortfolioPersistenceStatus; demoMode: boolean }>): ReactElement {
-  const saved = status === "saved";
-  const label = saved ? "Saved in this browser" : status === "disabled" ? "Automatic saving off"
-    : status === "failed" || status === "unavailable" ? "Saving unavailable" : "Local only";
-  return <div className="mm-global-status" aria-label="Portfolio storage status">
-    <span className={`mm-status-chip ${saved ? "mm-status-chip--local" : "mm-status-chip--caution"}`}>
-      <InterfaceIcon name={saved ? "check" : "warning"} />{label}
+  return (
+    <span className={`mm-status${isStorageProblem(status) ? " mm-status--problem" : ""}`}>
+      <InterfaceIcon name={isStorageProblem(status) ? "warning" : "check"} />{statusLabels[status]}{demoMode ? ", demo data only" : ""}
     </span>
-    {demoMode ? <span className="mm-status-chip">Demo data · separate portfolio</span> : null}
-  </div>;
+  );
 }

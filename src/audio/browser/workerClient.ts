@@ -1,11 +1,12 @@
 import {
   AUDIO_ANALYSIS_LIMITS,
+  AudioInputError,
   assertSupportedFrameSize,
   sampleRateValidationError,
   selectionDurationValidationError,
   type QueueStatus,
 } from "../analysis/contracts";
-import type { AudioSelectionSummary, FrameAnalysis, TemporalHypotheses } from "../analysis/analysis";
+import type { AudioSelectionSummary, FrameAnalysis } from "../analysis/analysis";
 import type {
   AnalysisWorkerMessage,
   WorkerAttachMessage,
@@ -15,9 +16,9 @@ import type {
 } from "../protocol/messages";
 
 export type StreamingAnalysisCompletion = Readonly<{
-  result: FrameAnalysis | null;
+  /** Null when no audio frame arrived. */
+  summary: AudioSelectionSummary | null;
   queue: QueueStatus;
-  temporal: TemporalHypotheses;
 }>;
 
 export type AnalysisPipeline = Readonly<{
@@ -32,9 +33,9 @@ export type AnalysisPipelineOptions = Readonly<{
   workerFactory: () => Worker;
   frameSize?: 2048 | 4096;
   queueCapacity?: number;
-  onsetSensitivity?: number;
   completionTimeoutMilliseconds?: number;
-  onResult(result: FrameAnalysis, queue: QueueStatus, temporal: TemporalHypotheses): void;
+  /** The newest frame and the summary so far, while the capture runs. */
+  onPreview(frame: FrameAnalysis, summary: AudioSelectionSummary, queue: QueueStatus): void;
   onError?(message: string): void;
 }>;
 
@@ -73,6 +74,9 @@ export function prepareMicrophoneAnalysisPipeline(
   };
   worker.onerror = (event) => {
     failPreparation(new Error(event.message || "Audio analysis worker failed."));
+  };
+  worker.onmessageerror = () => {
+    failPreparation(new Error("An audio analysis message could not be read."));
   };
   let workletReady: Promise<void>;
   try {
@@ -142,7 +146,11 @@ function connectPreparedPipeline(
     numberOfInputs: 1,
     numberOfOutputs: 1,
     outputChannelCount: [1],
-    processorOptions: { frameSize: settings.frameSize },
+    // An instrument may be on any input of an interface, so the browser mixes them all down to one.
+    channelCount: 1,
+    channelCountMode: "explicit",
+    // On a slow device 4,096 samples last over a quarter of a second, too long to follow a beat.
+    processorOptions: { frameSize: context.sampleRate < 16_000 ? 2048 : settings.frameSize },
   });
   const silentOutput = context.createGain();
   silentOutput.gain.value = 0;
@@ -183,7 +191,6 @@ function connectPreparedPipeline(
     if (stopped) return;
     if (completionTimer !== null) clearTimeout(completionTimer);
     completionTimer = null;
-    if (completion.result) options.onResult(completion.result, completion.queue, completion.temporal);
     resolveFinish?.(completion);
     resolveFinish = null;
     rejectFinish = null;
@@ -195,15 +202,21 @@ function connectPreparedPipeline(
   worker.onmessage = (event: MessageEvent<AnalysisWorkerMessage>) => {
     if (stopped) return;
     if (event.data.type === "analysis-result") {
-      options.onResult(event.data.result, event.data.queue, event.data.temporal);
+      options.onPreview(event.data.frame, event.data.summary, event.data.queue);
     } else if (event.data.type === "analysis-complete") {
       finishWithResult(event.data);
     } else if (event.data.type === "analysis-error") {
-      options.onError?.(event.data.message);
+      finishWithError(new Error(event.data.message));
     }
   };
   worker.onerror = (event) => {
     finishWithError(new Error(event.message || "Audio analysis worker failed."));
+  };
+  worker.onmessageerror = () => {
+    finishWithError(new Error("An audio analysis message could not be read."));
+  };
+  captureNode.onprocessorerror = () => {
+    finishWithError(new Error("The audio capture processor failed."));
   };
 
   const workletAttach: WorkletAttachMessage = { type: "attach-output", port: channel.port1 };
@@ -212,7 +225,6 @@ function connectPreparedPipeline(
     type: "attach-input",
     port: channel.port2,
     queueCapacity: settings.queueCapacity,
-    ...(options.onsetSensitivity === undefined ? {} : { onsetSensitivity: options.onsetSensitivity }),
   };
   worker.postMessage(workerAttach, [channel.port2]);
 
@@ -250,9 +262,11 @@ function cancellationError(): DOMException {
 export type SelectionAnalysisWorkerOptions = Readonly<{
   workerFactory: () => Worker;
   frameSize?: 2048 | 4096;
-  onsetSensitivity?: number;
+  timeoutMilliseconds?: number;
   signal?: AbortSignal;
 }>;
+
+const selectionTimeoutMilliseconds = 60_000;
 
 /** Transfers one bounded selection and resolves with its compact derived summary. */
 export function analyzeSelectionInWorker(
@@ -274,7 +288,12 @@ export function analyzeSelectionInWorker(
   return new Promise((resolve, reject) => {
     const worker = options.workerFactory();
     const requestId = "bounded-selection";
+    const timer = setTimeout(() => {
+      finish();
+      reject(new AudioInputError("analysis-timeout", "The analysis took too long. Choose a shorter part."));
+    }, options.timeoutMilliseconds ?? selectionTimeoutMilliseconds);
     const finish = () => {
+      clearTimeout(timer);
       options.signal?.removeEventListener("abort", abort);
       worker.terminate();
     };
@@ -291,6 +310,10 @@ export function analyzeSelectionInWorker(
       finish();
       reject(new Error(event.message || "Audio analysis worker failed."));
     };
+    worker.onmessageerror = () => {
+      finish();
+      reject(new Error("An audio analysis message could not be read."));
+    };
     worker.onmessage = (event: MessageEvent<AnalysisWorkerMessage>) => {
       if (event.data.type === "selection-result" && event.data.requestId === requestId) {
         finish();
@@ -306,7 +329,6 @@ export function analyzeSelectionInWorker(
       samples,
       sampleRateHz,
       frameSize,
-      onsetSensitivity: options.onsetSensitivity,
     };
     try {
       worker.postMessage(message, [samples.buffer]);

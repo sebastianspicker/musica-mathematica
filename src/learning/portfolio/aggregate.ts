@@ -17,9 +17,12 @@ import {
 import {
   isTrialSnapshotV2,
   normalizeLessonAttempt,
+  sameJson,
   sanitizePortfolio,
   sanitizeTrial,
 } from "./validate";
+
+const responseFields = ["explanation", "performanceReflection", "transferResponse"] as const satisfies readonly LessonResponseField[];
 
 export function createPortfolio(curriculum: CurriculumLessonReader): LearningPortfolioV2 {
   return {
@@ -50,22 +53,47 @@ export function activeAttempt(curriculum: CurriculumLessonReader, portfolio: Lea
     ?? createAttemptV2(curriculum, portfolio.active.labId, portfolio.active.lessonId);
 }
 
+/** Opens a lesson; an attempt is stored only once the learner does something in it. */
 export function selectLesson(
   curriculum: CurriculumLessonReader,
   portfolio: LearningPortfolioV2,
   labId: CurriculumDomainId,
   lessonId: string,
-  now = new Date().toISOString(),
 ): LearningPortfolioV2 {
-  if (!curriculum.lessonById(labId, lessonId)) return portfolio;
+  const { active } = portfolio;
+  if (!curriculum.lessonById(labId, lessonId) || active.labId === labId && active.lessonId === lessonId) return portfolio;
+  return { ...portfolio, active: { labId, lessonId } };
+}
 
-  const key = attemptKey(labId, lessonId);
-  const attempt = portfolio.attempts[key] ?? createAttemptV2(curriculum, labId, lessonId, now);
-  return sanitizePortfolio({
-    ...portfolio,
-    active: { labId, lessonId },
-    attempts: { ...portfolio.attempts, [key]: attempt },
-  }, curriculum);
+/** Joins two versions that both started from `base`: a lesson changed in `mine` stays, any other is as stored, also when it is gone.
+ *  Where both changed it and the stored one goes on from mine, the stored one holds everything. */
+export function mergeByLesson(
+  base: LearningPortfolioV2,
+  mine: LearningPortfolioV2,
+  stored: LearningPortfolioV2,
+): LearningPortfolioV2 {
+  const keys = new Set([...Object.keys(stored.attempts), ...Object.keys(mine.attempts)]);
+  return {
+    ...mine,
+    attempts: Object.fromEntries([...keys].flatMap((key) => {
+      const [before, here, there] = [base.attempts[key], mine.attempts[key], stored.attempts[key]];
+      const attempt = sameJson(here, before) || here && there && !sameJson(there, before) && continuesAttempt(there, here) ? there : here;
+      return attempt ? [[key, attempt]] : [];
+    })),
+  };
+}
+
+/** Lessons for which `mergeByLesson` drops stored work, because both versions changed them in different ways. */
+export function conflictingLessons(
+  base: LearningPortfolioV2,
+  mine: LearningPortfolioV2,
+  stored: LearningPortfolioV2,
+): readonly string[] {
+  return Object.entries(stored.attempts).flatMap(([key, there]) => {
+    const [before, here] = [base.attempts[key], mine.attempts[key]];
+    const bothChanged = hasWork(there) && !sameJson(there, before) && !sameJson(here, before);
+    return bothChanged && !(here && (continuesAttempt(there, here) || continuesAttempt(here, there))) ? [key] : [];
+  });
 }
 
 export function updateAttempt(
@@ -106,6 +134,20 @@ export function advanceAttempt(
   return { ...attempt, stage, updatedAt: now };
 }
 
+/** Back to the experiment for another run; the prediction stays locked, and runs and answers stay. */
+export function reopenExperiment(attempt: LessonAttemptV2, now = new Date().toISOString()): LessonAttemptV2 {
+  return attempt.stage === "compare" || attempt.stage === "explain"
+    ? { ...attempt, stage: "experiment", updatedAt: now }
+    : attempt;
+}
+
+/** Takes back the run just recorded, while the experiment is still open. */
+export function removeLatestTrial(attempt: LessonAttemptV2, now = new Date().toISOString()): LessonAttemptV2 {
+  return attempt.stage === "experiment" && attempt.trials.length > 0
+    ? { ...attempt, trials: attempt.trials.slice(0, -1), updatedAt: now }
+    : attempt;
+}
+
 export function setAttemptResponse(
   attempt: LessonAttemptV2,
   field: LessonResponseField,
@@ -134,21 +176,23 @@ export function recordTrial(
   };
 }
 
-/** Detect reductions made when accepting a run, before persistence sees it. */
+/** Detect reductions made when accepting a run, before persistence sees it. A thinned trace is not one: no screen shows it. */
 export function recordedRunWasTrimmed(previous: LessonAttemptV2, submitted: TrialSnapshotV2, next: LessonAttemptV2): boolean {
   const saved = next.trials.at(-1);
   return saved !== undefined && (
     next.trials.length < previous.trials.length + 1
     || (saved.note?.length ?? 0) < (submitted.note?.length ?? 0)
-    || saved.trace.length < submitted.trace.length
     || saved.observables.length < submitted.observables.length
   );
 }
 
-/** Count of earlier runs; past the trial cap it continues from the latest numbered label. */
+/** Count of earlier runs, or the highest label in use, so no run still present shares its label with the next one. */
 export function nextRunIndex(trials: readonly TrialSnapshotV2[]): number {
-  const latest = /^Run (\d+)$/.exec(trials.at(-1)?.id ?? "");
-  return Math.max(trials.length, latest ? Number(latest[1]) : 0);
+  return Math.max(trials.length, ...trials.map(({ id }) => {
+    if (id === "Run A") return 1;
+    if (id === "Run B") return 2;
+    return Number(/^Run (\d{1,9})$/.exec(id)?.[1] ?? 0);
+  }));
 }
 
 export function runLabel(runCount: number): string {
@@ -170,6 +214,24 @@ export type TrialSnapshotInput = Readonly<{
 export function createTrialSnapshot({ lesson, runIndex, factors, evaluation, note, recordedAt }: TrialSnapshotInput): TrialSnapshotV2 {
   const deterministic = (evaluation.provenance.source === "model" || evaluation.provenance.source === "synthetic") && lesson.protocol.deterministic;
   return { id: runLabel(runIndex), labId: lesson.domainId, lessonId: lesson.id, protocolId: lesson.protocol.id, deterministic, ...(deterministic && lesson.protocol.seed ? { seed: seedForTrial(lesson, factors) } : {}), recordedAt, factors: { ...factors }, observables: evaluation.observables.map((item) => ({ ...item })), trace: evaluation.trace.map((point) => ({ ...point })), provenance: { ...evaluation.provenance }, ...(note.trim() ? { note: note.trim() } : {}) };
+}
+
+/** Whether a learner has done anything in this attempt; opening a lesson is not work. */
+export function hasWork(attempt: LessonAttemptV2): boolean {
+  return attempt.stage !== "orient" || attempt.trials.length > 0
+    || attempt.prediction !== undefined || responseFields.some((field) => attempt[field] !== undefined);
+}
+
+/** Whether replacing `earlier` with `later` loses nothing: same prediction, runs and answers, then more of them. */
+export function continuesAttempt(later: LessonAttemptV2, earlier: LessonAttemptV2): boolean {
+  // Runs belong to the prediction made before them, so a prediction may only be new where no run exists yet.
+  const samePrediction = earlier.prediction === undefined
+    ? earlier.trials.length === 0
+    : later.prediction === earlier.prediction;
+  return samePrediction
+    && stageIndex(later.stage) >= stageIndex(earlier.stage)
+    && responseFields.every((field) => earlier[field] === undefined || later[field] === earlier[field])
+    && sameJson(later.trials.slice(0, earlier.trials.length), earlier.trials);
 }
 
 function isTrialForAttempt(trial: TrialSnapshotV2, attempt: LessonAttemptV2, curriculum: CurriculumLessonReader): boolean {

@@ -12,7 +12,7 @@ try {
   const config = {
     ...defaultConfig, musicianCount: 16, tempoBpm: 180, tempoSpreadBpm: 24,
     couplingStrength: 3, latencySeconds: 0.18, jitterSeconds: 0.06,
-    topology: "all-to-all", repertoireTexture: "dense-rhythm", clickTrackStrength: 3,
+    topology: "all-to-all", clickTrackStrength: 3,
   };
   for (let i = 0; i < 5; i++) simulateEnsemble(config, 8);
   const samples = [];

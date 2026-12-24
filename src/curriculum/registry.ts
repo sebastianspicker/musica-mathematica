@@ -4,19 +4,23 @@ import {
   type DefinedDomain,
   type CurriculumLessonReader,
   type DomainDefinition,
+  type EvaluationOutput,
   type FactorDefinition,
   type LessonDefinition,
   type LessonEvaluator,
   type LessonEvaluatorMap,
+  type LessonPresentationMap,
   type ThreeLessons,
 } from "./contracts";
+import { assertFinitePresentation, assertPlayableSound, type LessonPresentation } from "./presentation";
 import type { ClaimRecord, ResearchSource } from "./evidence";
 
 export function defineDomain<const Lessons extends ThreeLessons>(
   definition: DomainDefinition<Lessons>,
   evaluators: LessonEvaluatorMap<Lessons>,
+  presentations?: LessonPresentationMap<Lessons>,
 ): DefinedDomain<Lessons> {
-  const domain = { definition, evaluators };
+  const domain = { definition, evaluators, ...(presentations ? { presentations } : {}) };
   assertValidDomainModule(domain);
   return domain;
 }
@@ -26,6 +30,8 @@ export type CurriculumRegistry = CurriculumLessonReader & Readonly<{
   domainById: (domainId: string) => DomainDefinition | undefined;
   lessonById: (domainId: string, lessonId: string) => LessonDefinition | undefined;
   evaluatorFor: (domainId: string, lessonId: string) => LessonEvaluator;
+  /** The lesson's own drawing and sound, or undefined when the domain supplies none. */
+  presentationFor: (domainId: string, lessonId: string) => LessonPresentation | undefined;
 }>;
 
 export type CurriculumRegistryOptions = Readonly<{
@@ -45,12 +51,13 @@ export function createCurriculumRegistry(
   const domainsById = new Map<string, DomainDefinition>();
   const lessonsByKey = new Map<string, LessonDefinition>();
   const evaluatorsByKey = new Map<string, LessonEvaluator>();
+  const presentationsByKey = new Map<string, LessonPresentation>();
   const protocolIds = new Set<string>();
   const domainNumbers = new Set<number>();
 
   for (const domain of domains) {
     assertValidDomainModule(domain);
-    const { definition, evaluators } = domain;
+    const { definition, evaluators, presentations } = domain;
     if (domainsById.has(definition.id)) throw new RangeError(`Duplicate domain ID: ${definition.id}.`);
     if (domainNumbers.has(definition.number)) throw new RangeError(`Duplicate domain number: ${definition.number}.`);
     domainsById.set(definition.id, definition);
@@ -63,6 +70,7 @@ export function createCurriculumRegistry(
       if (options.evidence) assertResolvableEvidence(lesson, options.evidence);
       lessonsByKey.set(key, lesson);
       evaluatorsByKey.set(key, evaluators[lesson.id]);
+      if (presentations) presentationsByKey.set(key, checkedPresentation(presentations[lesson.id]));
       protocolIds.add(lesson.protocol.id);
     }
   }
@@ -81,14 +89,33 @@ export function createCurriculumRegistry(
       return (factors) => {
         const evaluation = evaluator(factors);
         assertEvaluationOutput(evaluation);
+        if (options.evidence) assertKnownClaims(evaluation, options.evidence);
         return evaluation;
       };
+    },
+    presentationFor: (domainId, lessonId) => presentationsByKey.get(lessonKey(domainId, lessonId)),
+  };
+}
+
+function checkedPresentation(presentation: LessonPresentation): LessonPresentation {
+  return {
+    figure: (factors) => {
+      const figure = presentation.figure(factors);
+      assertFinitePresentation(figure, "figure");
+      return figure;
+    },
+    sound: (factors, seconds) => {
+      const sound = presentation.sound(factors, seconds);
+      assertPlayableSound(sound, seconds);
+      return sound;
     },
   };
 }
 
+const levels = ["foundation", "model", "critique"] as const;
+
 function assertValidDomainModule(domain: DefinedDomain): void {
-  const { definition, evaluators } = domain;
+  const { definition, evaluators, presentations } = domain;
   if (!definition.id) throw new TypeError("Domain ID must be non-empty.");
   if (definition.lessons.length !== 3) throw new RangeError(`Domain ${definition.id} must define exactly three lessons.`);
 
@@ -101,6 +128,8 @@ function assertValidDomainModule(domain: DefinedDomain): void {
     }
     if (lessonIds.has(lesson.id)) throw new RangeError(`Duplicate lesson key: ${lessonKey(definition.id, lesson.id)}.`);
     if (lessonNumbers.has(lesson.number)) throw new RangeError(`Domain ${definition.id} must number its lessons uniquely.`);
+    if (levels[lesson.number - 1] !== lesson.level) throw new RangeError(`Lesson ${lesson.id} must be the ${levels[lesson.number - 1] ?? "first, second or third"} lesson of its domain.`);
+    if (lesson.claimIds.length === 0) throw new RangeError(`Lesson ${lesson.id} must name at least one claim.`);
     if (!lesson.protocol.id) throw new TypeError(`Lesson ${lesson.id} must define a protocol ID.`);
     if (!Number.isFinite(lesson.protocol.durationSeconds) || lesson.protocol.durationSeconds <= 0) {
       throw new RangeError(`Lesson ${lesson.id} must define a finite positive protocol duration.`);
@@ -111,6 +140,7 @@ function assertValidDomainModule(domain: DefinedDomain): void {
     }
     assertValidFactors(lesson);
     assertValidAudioSettings(lesson);
+    assertValidSuggestedChange(lesson);
     lessonIds.add(lesson.id);
     lessonNumbers.add(lesson.number);
   }
@@ -123,6 +153,25 @@ function assertValidDomainModule(domain: DefinedDomain): void {
     if (typeof evaluators[lessonId] !== "function") {
       throw new TypeError(`Evaluator for lesson ${lessonId} must be a function.`);
     }
+    if (presentations && !presentations[lessonId]) throw new RangeError(`Domain ${definition.id} supplies no presentation for lesson ${lessonId}.`);
+  }
+}
+
+function assertValidSuggestedChange(lesson: LessonDefinition): void {
+  const { factorId, value } = lesson.suggestedChange;
+  const factor = lesson.factors.find((candidate) => candidate.id === factorId);
+  if (!factor) throw new RangeError(`Lesson ${lesson.id} suggests a change to unknown factor: ${factorId}.`);
+  const accepted = factor.kind === "number" ? typeof value === "number" && value >= factor.min && value <= factor.max && isOnGrid(value, factor)
+    : factor.kind === "select" ? factor.options.some((option) => option.value === value)
+      : typeof value === "boolean";
+  if (!accepted || value === factor.defaultValue) {
+    throw new RangeError(`Lesson ${lesson.id} must suggest an allowed value for ${factorId} that differs from its default.`);
+  }
+}
+
+function assertKnownClaims(evaluation: EvaluationOutput, evidence: NonNullable<CurriculumRegistryOptions["evidence"]>): void {
+  for (const { claimId, id } of evaluation.observables) {
+    if (!evidence.claimById(claimId)) throw new RangeError(`Observable ${id} references unknown claim: ${claimId}.`);
   }
 }
 
@@ -190,6 +239,8 @@ function assertValidFactors(lesson: LessonDefinition): void {
           || factor.step <= 0) {
           throw new RangeError(`Number factor ${factor.id} must have finite bounds, an in-range default, and a positive step.`);
         }
+        // The field refuses values between two steps, so a learner could not return to such a value.
+        if (!isOnGrid(factor.defaultValue, factor) || !isOnGrid(factor.max, factor)) throw new RangeError(`Number factor ${factor.id} must reach its default and its maximum in whole steps.`);
         break;
       case "select": {
         const optionValues = new Set<string>();
@@ -206,6 +257,11 @@ function assertValidFactors(lesson: LessonDefinition): void {
         break;
     }
   }
+}
+
+function isOnGrid(value: number, { min, step }: Readonly<{ min: number; step: number }>): boolean {
+  const steps = (value - min) / step;
+  return Math.abs(steps - Math.round(steps)) < 1e-6;
 }
 
 function lessonKey(domainId: string, lessonId: string): string {

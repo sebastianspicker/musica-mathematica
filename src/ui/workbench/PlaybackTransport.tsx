@@ -1,37 +1,56 @@
-import type { ReactElement } from "react";
+import { useId, type ReactElement } from "react";
 import { InterfaceIcon } from "../Icon";
-import type { LessonWorkbenchRuntimeView } from "./types";
+
+export type PlaybackView = Readonly<{ playhead: number; running: boolean; soundOn: boolean; volume: number; moving: boolean; problem: string | null }>;
 
 export type PlaybackTransportProps = Readonly<{
   duration: number;
-  runtime: Pick<LessonWorkbenchRuntimeView, "audio" | "experimentActive" | "motionEnabled" | "togglePlayback" | "stepPlayback" | "resetPlayback" | "setMotionEnabled"> & Readonly<{ playhead: number; running: boolean }>;
+  playback: PlaybackView;
+  /** The runs that can be heard, in the order they are drawn. */
+  runs: readonly string[];
+  heardRun: number;
+  /** What there is to hear, or why there is nothing. */
+  sound: Readonly<{ audible: boolean; text: string }>;
+  /** False when nothing in the drawing moves with time. */
+  timed: boolean;
+  /** A microphone capture is running, which would record the playback. */
+  capturing?: boolean;
+  onHear: (run: number) => void;
+  onPause: () => void;
+  onPlay: () => void;
+  onReset: () => void;
+  onStep: () => void;
+  onMovingChange: (moving: boolean) => void;
+  onSoundChange: (on: boolean) => void;
+  onVolumeChange: (volume: number) => void;
 }>;
 
-export function PlaybackTransport({ duration, runtime }: PlaybackTransportProps): ReactElement {
-  const { audio } = runtime;
-  return <>
-    <div className="mm-transport" aria-label="Experiment transport">
-      <button disabled={!runtime.experimentActive || !runtime.motionEnabled} type="button" onClick={runtime.togglePlayback}>
-        <InterfaceIcon name={runtime.running ? "pause" : "play"} />
-        <span>{runtime.running ? "Pause" : "Play"}</span>
-      </button>
-      <button disabled={!runtime.experimentActive || runtime.running} type="button" onClick={runtime.stepPlayback}>
-        <InterfaceIcon name="step" />
-        <span>Step 0.5 s</span>
-      </button>
-      <button type="button" onClick={runtime.resetPlayback}>
-        <InterfaceIcon name="reset" />
-        <span>Reset view</span>
-      </button>
-      <div className="mm-transport-time"><span>Protocol</span><strong>{runtime.playhead.toFixed(1)} / {duration.toFixed(1)} s</strong></div>
-      <label className="mm-compact-toggle"><input checked={runtime.motionEnabled} type="checkbox" onChange={(event) => { runtime.setMotionEnabled(event.currentTarget.checked); if (!event.currentTarget.checked) runtime.resetPlayback(); }} />Motion</label>
-      <label className="mm-compact-toggle"><input checked={audio.audioEnabled} type="checkbox" onChange={(event) => {
-        audio.setAudioEnabled(event.currentTarget.checked);
-      }} />Audio</label>
-      {audio.audioEnabled ? <label className="mm-volume-control"><span>Volume</span><input aria-label="Preview volume" disabled={!audio.audioEnabled} min="0" max="100" type="range" value={Math.round(audio.audioVolume * 100)} onChange={(event) => {
-        audio.setAudioVolume(event.currentTarget.valueAsNumber / 100);
-      }} /></label> : null}
+export function PlaybackTransport(props: PlaybackTransportProps): ReactElement {
+  const { capturing = false, playback, sound, timed } = props;
+  const groupName = useId();
+  // Without sound and without anything that moves, a play button would do nothing.
+  if (!sound.audible && !timed) return <p className="mm-transport__text">{sound.text}</p>;
+  return (
+    <div aria-label="Playback" className="mm-transport" role="group">
+      <div className="mm-transport__row">
+        <button disabled={capturing} onClick={playback.running ? props.onPause : props.onPlay} type="button"><InterfaceIcon name={playback.running ? "pause" : "play"} />{playback.running ? "Pause" : "Play"}</button>
+        {timed ? <button aria-disabled={playback.running || playback.playhead >= props.duration} onClick={props.onStep} type="button"><InterfaceIcon name="step" />Step 0.5 s</button> : null}
+        <button onClick={props.onReset} type="button"><InterfaceIcon name="reset" />Reset</button>
+        <span className="mm-transport__time">{playback.playhead.toFixed(1)} / {props.duration.toFixed(1)} s</span>
+      </div>
+      <div className="mm-transport__row">
+        {props.runs.length > 1 ? (
+          <fieldset className="mm-transport__runs">
+            <legend>Play</legend>
+            {props.runs.map((run, index) => <label key={run}><input checked={index === props.heardRun} name={groupName} onChange={() => { props.onHear(index); }} type="radio" />{run}</label>)}
+          </fieldset>
+        ) : null}
+        {sound.audible ? <label className="mm-check"><input checked={playback.soundOn} onChange={(event) => { props.onSoundChange(event.currentTarget.checked); }} type="checkbox" />Sound</label> : null}
+        {sound.audible && playback.soundOn ? <label className="mm-transport__volume">Volume<input max="100" min="0" onChange={(event) => { props.onVolumeChange(event.currentTarget.valueAsNumber / 100); }} type="range" value={Math.round(playback.volume * 100)} /></label> : null}
+        {timed ? <label className="mm-check"><input checked={playback.moving} onChange={(event) => { props.onMovingChange(event.currentTarget.checked); }} type="checkbox" />Moving line</label> : null}
+      </div>
+      <p className="mm-transport__text">{capturing ? "Playback waits until the microphone recording has ended." : sound.text}</p>
+      <div role="status">{playback.problem ? <p className="mm-notice"><InterfaceIcon name="warning" />{playback.problem}</p> : null}</div>
     </div>
-    {audio.audioUnavailableReason ? <p className="mm-audio-message" role="status">{audio.audioUnavailableReason}</p> : null}
-  </>;
+  );
 }

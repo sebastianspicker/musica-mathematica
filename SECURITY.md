@@ -22,8 +22,15 @@ There is no response-time commitment for alpha releases.
 
 The portfolio stores written responses, factor values, derived observations,
 and their source information in `localStorage`. Learners can download it as
-JSON. Those exports may contain personal data; clearing the app's storage does
-not delete files that have already been downloaded. A stored record that the
+JSON and import such a file again. An imported file is treated as untrusted: it is
+limited to 8 MiB, parsed as JSON only, and passes the same validation as stored
+records, so unknown fields, lessons, and out-of-range values are dropped. Its
+text is only ever displayed as text. Nothing is replaced before the
+learner confirms, and a failed write restores what was there.
+
+Exports may contain personal data; clearing the app's storage does
+not delete files that have already been downloaded. Unfinished answers are kept in
+`sessionStorage` of the open tab until they are saved or local work is cleared. A stored record that the
 app cannot read is copied to a backup key before it is replaced; clearing local
 work removes that copy as well.
 
@@ -31,6 +38,9 @@ The Pages demo stores its example and changes under a separate key, and its
 storage adapter cannot access the ordinary or legacy records. Changes to the
 demo must preserve that separation; see
 [Architecture](docs/ARCHITECTURE.md#portfolio-state-and-privacy).
+
+On GitHub Pages, all project sites of one account share browser storage. Do not
+enter personal data in the demo; use a separate origin for real learner records.
 
 ## Microphone and audio files
 
@@ -49,10 +59,11 @@ Client source and build configuration are visible to anyone who receives the
 bundle. Keep secrets, private service credentials, and privileged endpoints
 out of both.
 
-[index.html](index.html) defines the Content Security Policy. Check the
+[vite.config.ts](vite.config.ts) defines the Content Security Policy of built
+pages; [index.html](index.html) holds the development policy. Check the
 deployed response headers as well; the HTML policy does not configure every
-response. [Deployment](docs/DEPLOYMENT.md) describes the policy and the host
-headers to review.
+response. [Deployment](docs/DEPLOYMENT.md#other-static-hosts) describes the
+policy and lists the host headers to set.
 
 ## Dependencies
 

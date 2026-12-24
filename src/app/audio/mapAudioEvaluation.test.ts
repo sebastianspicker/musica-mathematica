@@ -1,159 +1,116 @@
-import { describe, expect, it } from "vitest";
-import type { AudioSelectionSummary, FrameAnalysis, TemporalHypotheses } from "../../audio/analysis/analysis";
-import type { QueueStatus } from "../../audio/analysis/contracts";
+import { beforeAll, describe, expect, it } from "vitest";
+import { analyzeAudioSelection, SelectionCollector, type AudioSelectionSummary, type FrameAnalysis } from "../../audio/analysis/analysis";
+import { analyzeSpectrumWithFftJs } from "../../audio/analysis/fftJsAdapter";
+import { clicks, mix, noise, partials, signalRateHz } from "../../audio/analysis/signals.test-helper";
+import { curriculumRegistry } from "../../curriculum/catalog";
+import { assertEvaluationOutput, defaultFactorsFor, type EvaluationOutput, type LessonDefinition } from "../../curriculum/contracts";
 import { claimById } from "../../curriculum/evidence";
-import { microphoneFrameToEvaluation, selectionToEvaluation } from "./mapAudioEvaluation";
+import { capTrace } from "../../learning/portfolio/validate";
+import { localAudioToEvaluation, type AudioSegment } from "./mapAudioEvaluation";
 
-const frame: FrameAnalysis = {
-  sequence: 5,
-  startSeconds: 1,
-  droppedBefore: 4,
-  calibration: "uncalibrated",
-  level: { rms: 0.1, dbfs: -20, peak: 0.2, clippedSampleRatio: 0, silent: false },
-  spectrum: {
-    fftSize: 2048,
-    sampleRateHz: 48_000,
-    binWidthHz: 48_000 / 2048,
-    frequenciesHz: new Float64Array([0, 48_000 / 2048]),
-    magnitudes: new Float64Array([0.1, 0.5]),
-    powers: new Float64Array([0.01, 0.25]),
-  },
-  spectral: { centroidHz: 500, flatness: 0.2, rolloffHz: 1200, harmonicity: 0.7 },
-  pitch: { frequencyHz: 220, confidence: 0.8, periodSamples: 218 },
-  chroma: new Float64Array(12),
-  chordHypotheses: [],
-};
+const audioLessons = curriculumRegistry.catalog.flatMap(({ lessons }) => lessons).filter(({ inputModes }) => inputModes.includes("file"));
+const withFactor = (setting: string): LessonDefinition => audioLessons.find(({ factors }) => factors.some((factor) => "audioSetting" in factor && factor.audioSetting === setting))!;
+const onsetLesson = withFactor("onsetSensitivity");
+const factorId = (setting: string): string => onsetLesson.factors.find((factor) => "audioSetting" in factor && factor.audioSetting === setting)!.id;
 
-const temporal: TemporalHypotheses = {
-  onsetTimesSeconds: [],
-  tempoHypotheses: [],
-  meterHypotheses: [
-    { beatsPerBar: 2, confidence: 0.6, label: "meter hypothesis" },
-    { beatsPerBar: 3, confidence: 0.4, label: "meter hypothesis" },
-  ],
-};
+let music: AudioSelectionSummary;
+let lastFrame: FrameAnalysis;
 
-const queue: QueueStatus = {
-  accepted: true,
-  staleFrames: 1,
-  sequenceGaps: 4,
-};
+beforeAll(() => {
+  const chord = mix(...[0, 4, 7].map((interval) => partials([1, 0.5, 0.33], 261.63 * 2 ** (interval / 12), 6, 0.02)));
+  music = analyzeAudioSelection(mix(clicks(120, 6, { accent: 2.5 }), chord), signalRateHz, analyzeSpectrumWithFftJs);
+  lastFrame = new SelectionCollector(signalRateHz, 2048, analyzeSpectrumWithFftJs)
+    .add({ sequence: 0, startSample: 0, sampleRateHz: signalRateHz, samples: chord.slice(0, 2048), droppedBefore: 0 });
+});
 
-describe("audio-to-evaluation provenance", () => {
-  it("uses cumulative queue counters without double-counting frame gaps", () => {
-    const evaluation = microphoneFrameToEvaluation(frame, temporal, queue);
+function segment(overrides: Partial<AudioSegment> = {}): AudioSegment {
+  return { source: "file", segmentId: "3f0c0f3e-0000-4000-8000-000000000001", summary: music, droppedFrames: 0, ...overrides };
+}
 
-    expect(evaluation.provenance.droppedFrames).toBe(5);
-    expect(evaluation.traceAxes).toEqual({
-      x: { label: "Frequency", unit: "Hz" },
-      y: { label: "Spectrum magnitude", unit: null },
-    });
-  });
+function evaluate(audio = segment(), lesson = onsetLesson, changes: Record<string, number | string> = {}): EvaluationOutput {
+  return localAudioToEvaluation(audio, { lesson, factors: { ...defaultFactorsFor(lesson), ...changes } });
+}
 
-  it("does not print -Infinity for a digitally silent frame", () => {
-    const silent = {
-      ...frame,
-      level: { ...frame.level, rms: 0, dbfs: -Infinity, peak: 0, silent: true },
-      pitch: { frequencyHz: null, confidence: 0, periodSamples: null },
-    } as FrameAnalysis;
+const reading = (evaluation: EvaluationOutput, id: string) => evaluation.observables.find((observable) => observable.id === id);
 
-    expect(microphoneFrameToEvaluation(silent, temporal, queue).result).not.toContain("Infinity");
-  });
-
-  it("applies and records the lesson's onset and candidate-family settings", () => {
-    const evaluation = microphoneFrameToEvaluation(frame, temporal, queue, {
-      onsetSensitivity: 0.35,
-      meterBias: "triple",
-    });
-
-    expect(evaluation.observables.find(({ id }) => id === "meter")?.value).toContain("3 beats");
-    expect(evaluation.provenance.method).toContain("onset sensitivity 0.35");
-    expect(evaluation.provenance.method).toContain("meter family triple");
-  });
-
-  it("rejects incompatible meter candidates before selecting the family leader", () => {
-    const evaluation = microphoneFrameToEvaluation(frame, {
-      ...temporal,
-      meterHypotheses: [
-        { beatsPerBar: 3, confidence: 0.9, label: "meter hypothesis" },
-        { beatsPerBar: 2, confidence: 0.6, label: "meter hypothesis" },
-      ],
-    }, queue, { meterBias: "duple" });
-
-    expect(evaluation.observables.find(({ id }) => id === "meter")?.value).toContain("2 beats");
-  });
-
-  it("maps compact selection means and independently timed flux into the evaluation", () => {
-    const summary: AudioSelectionSummary = {
-      calibration: "uncalibrated",
-      sampleRateHz: 48_000,
-      frameSize: 2_048,
-      hopSize: 1_024,
-      durationSeconds: 30,
-      frameCount: 1_405,
-      means: {
-        frameLevelDbfs: -20,
-        spectralCentroidHz: 500,
-        spectralFlatness: 0.2,
-        spectralRolloffHz: 1_200,
-        spectralHarmonicity: 0.7,
-        pitchHz: 220,
-      },
-      waveform: [{ startSample: 0, endSampleExclusive: 1_024, minimum: -0.5, maximum: 0.5, rms: 0.2 }],
-      estimatedNoiseFloorDbfs: -60,
-      spectralFlux: [{ timeSeconds: 29.952, value: 0.8 }],
-      onsetTimesSeconds: [1],
-      tempoHypotheses: [],
-      meterHypotheses: [],
-      chordHypotheses: [],
-    };
-
-    const evaluation = selectionToEvaluation(summary, {
-      source: "file",
-      sampleRateHz: 48_000,
-      channelCount: 1,
-      decodedDurationSeconds: 30,
-      analyzedRange: { startSeconds: 0, endSeconds: 30 },
-      calibration: "uncalibrated",
-    });
-
-    expect(evaluation.result).toBe("1405 frames · 1 onset candidates");
-    expect(evaluation.observables.find(({ id }) => id === "pitch")?.value).toBe("220.00 Hz");
-    expect(evaluation.trace).toContainEqual({ x: 29.952, y: 0.8, series: "Spectral flux" });
-  });
-
-  it("cites only evidence claims that exist in the registry", () => {
-    const summary: AudioSelectionSummary = {
-      calibration: "uncalibrated",
-      sampleRateHz: 48_000,
-      frameSize: 2_048,
-      hopSize: 1_024,
-      durationSeconds: 1,
-      frameCount: 1,
-      means: { frameLevelDbfs: -20, spectralCentroidHz: 500, spectralFlatness: 0.2, spectralRolloffHz: 1_200, spectralHarmonicity: 0.7, pitchHz: 220 },
-      waveform: [{ startSample: 0, endSampleExclusive: 1_024, minimum: -0.5, maximum: 0.5, rms: 0.2 }],
-      estimatedNoiseFloorDbfs: -60,
-      spectralFlux: [{ timeSeconds: 0, value: 0.8 }],
-      onsetTimesSeconds: [],
-      tempoHypotheses: [],
-      meterHypotheses: [],
-      chordHypotheses: [],
-    };
-    const evaluations = [
-      microphoneFrameToEvaluation(frame, temporal, queue),
-      selectionToEvaluation(summary, {
-        source: "file",
-        sampleRateHz: 48_000,
-        channelCount: 1,
-        decodedDurationSeconds: 1,
-        analyzedRange: { startSeconds: 0, endSeconds: 1 },
-        calibration: "uncalibrated",
-      }),
-    ];
-
-    for (const evaluation of evaluations) {
-      expect(evaluation.observables.length).toBeGreaterThan(0);
-      for (const observable of evaluation.observables) expect(claimById(observable.claimId), observable.id).toBeDefined();
+describe("local audio results", () => {
+  it.each(["file", "microphone"] as const)("supplies every key reading of every audio lesson from the %s", (source) => {
+    expect(audioLessons.length).toBeGreaterThan(0);
+    for (const lesson of audioLessons) {
+      const evaluation = evaluate(segment({ source }), lesson);
+      assertEvaluationOutput(evaluation);
+      for (const id of [...lesson.keyObservableIds, "onsetCount", "tempo1", "chord1", "gap", "centroidRange", "brightestAt"]) {
+        expect(reading(evaluation, id), `${lesson.id}: ${id}`).toBeDefined();
+      }
     }
+  });
+
+  it("uses numbers for single readings and one text per ranked candidate", () => {
+    const evaluation = evaluate();
+    expect(reading(evaluation, "onsetCount")).toMatchObject({ value: expect.any(Number), precision: 0, claimId: "hypothesis.transcription" });
+    expect(reading(evaluation, "tempo1")?.value).toMatch(/^\d+\.\d BPM \(\d\.\d\d\)$/);
+    expect(reading(evaluation, "chord1")).toMatchObject({ label: "Chord candidate 1 (template match)", value: expect.stringMatching(/^C major \(\d\.\d\d\)$/) });
+    expect(reading(evaluation, "gap")?.value).toEqual(expect.any(Number));
+    expect(reading(evaluation, "brightestAt")).toMatchObject({ value: expect.any(Number), unit: "s" });
+  });
+
+  it("applies a changed threshold to the same segment", () => {
+    const id = factorId("onsetSensitivity");
+    const [lenient, strict] = [0.05, 0.95].map((threshold) => evaluate(segment(), onsetLesson, { [id]: threshold }));
+    expect(Number(reading(strict, "onsetCount")?.value)).toBeLessThan(Number(reading(lenient, "onsetCount")?.value));
+    expect(strict.provenance.segmentId).toBe(lenient.provenance.segmentId);
+    expect(strict.provenance.segmentId).toBeDefined();
+    expect(strict.provenance.method).toContain("onset threshold 0.95");
+  });
+
+  it("ranks only the metres of the chosen family, and a bar of 6 in one family only", () => {
+    const id = factorId("meterBias");
+    const metres = (family: string) => evaluate(segment(), onsetLesson, { [id]: family }).observables
+      .filter((observable) => observable.id.startsWith("meter")).map(({ value }) => String(value));
+    expect(metres("mixed")[0]).toContain("4 beats");
+    expect(metres("duple").join()).not.toMatch(/[36] beats/);
+    expect(metres("triple").join()).not.toMatch(/[24] beats/);
+  });
+
+  it("keeps the whole drawing in a stored run", () => {
+    const strength = Array.from({ length: 1_290 }, (_, index) => index === 777 ? 9 : 1);
+    const long: AudioSelectionSummary = {
+      ...music,
+      waveform: Array.from({ length: 64 }, (_, index) => ({ startSample: index, endSampleExclusive: index + 1, minimum: -1, maximum: 1, rms: 1 })),
+      onsetSeries: { ...music.onsetSeries, strength, ratio: strength.map(() => 0), accent: strength },
+    };
+    for (const lesson of audioLessons) {
+      const { trace } = evaluate(segment({ summary: long }), lesson);
+      expect(trace.length).toBeGreaterThan(0);
+      expect(capTrace(trace)).toEqual(trace);
+    }
+    const strongest = evaluate(segment({ summary: long })).trace.filter(({ series, y }) => series === "Onset strength" && y === 1);
+    expect(strongest).toHaveLength(1);
+    expect(strongest[0].x).toBeCloseTo((777 * 1_024 + 1_024) / signalRateHz, 6);
+  });
+
+  it("draws the brightness over time where the lesson reads it", () => {
+    const lesson = audioLessons.find(({ keyObservableIds }) => keyObservableIds.some((id) => id === "centroidRange" || id === "brightestAt"))!;
+    expect(new Set(evaluate(segment(), lesson).trace.map(({ series }) => series))).toEqual(new Set(["Spectral centroid (kHz)", "Level (loudest = 1)"]));
+  });
+
+  it("marks a preview as unfinished and gives it no segment id", () => {
+    const preview = localAudioToEvaluation({ frame: lastFrame, summary: music, droppedFrames: 5 }, { lesson: onsetLesson, factors: defaultFactorsFor(onsetLesson) });
+    assertEvaluationOutput(preview);
+    expect(preview.headline).toBe("Recording now");
+    expect(preview.provenance).toMatchObject({ source: "microphone", droppedFrames: 5 });
+    expect(preview.provenance.segmentId).toBeUndefined();
+  });
+
+  it("prints no infinite numbers and cites only known claims, also for silent stretches", () => {
+    const quiet = analyzeAudioSelection(noise(0.3, 0.0001).fill(0, 2048), signalRateHz, analyzeSpectrumWithFftJs);
+    for (const lesson of audioLessons) {
+      for (const summary of [music, quiet]) {
+        const evaluation = evaluate(segment({ summary }), lesson);
+        assertEvaluationOutput(evaluation);
+        for (const observable of evaluation.observables) expect(claimById(observable.claimId), observable.id).toBeDefined();
+      }
+    }
+    expect(reading(evaluate(segment({ summary: quiet })), "noiseFloor")?.value).toBe("digital silence");
   });
 });

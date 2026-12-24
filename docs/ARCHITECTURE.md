@@ -14,12 +14,13 @@ flowchart LR
   host[HTTPS static host] -->|HTML, JavaScript, CSS, fonts| app
   app -->|validated portfolio| storage[Browser localStorage]
   app -->|sanitized JSON| download[Browser download]
+  file[Exported portfolio file] -->|validated, then confirmed| app
   media[Optional microphone or audio file] -->|transient local samples| app
 ```
 
 The host serves the application files. Application code does not send portfolio
-or audio data back to it. Portfolio export creates a local download, and the app
-has no import or restore feature. The browser and operating system still control
+or audio data back to it. Portfolio export creates a local download, and an
+import reads such a file in the browser. The browser and operating system still control
 media permissions and device access.
 
 ## Components and dependencies
@@ -31,7 +32,7 @@ flowchart TD
   app --> curriculum[src/curriculum]
   app --> learning[src/learning]
   app --> browserAudio[src/audio/browser]
-  app -->|result types| analysis[src/audio/analysis]
+  app -->|result types and limits| analysis[src/audio/analysis]
   curriculum -->|catalog.ts only| domains[src/domains]
   domains --> curriculum
   domains --> support[src/domains/support]
@@ -47,28 +48,33 @@ flowchart TD
 
 An arrow means that the source may depend on the target. `eslint.config.mjs`
 enforces these edges with layer import zones. Sibling-relative imports into
-`audio/browser` are covered as well. The one edge from `src/curriculum/` to
+`audio/browser`, and from `audio/analysis` into `audio/protocol`, are covered as
+well. Outside `src/app/` and `src/audio/browser/`, production code may not use
+`import()` calls or `import()` types, which the zones cannot see. The one edge from `src/curriculum/` to
 `src/domains/` is `catalog.ts`, the composition root and the only importer of
 domain modules. Domains import only the curriculum contracts and registry,
 `domains/support`, `src/shared/`, and their own files, never the catalog.
 Learning code imports curriculum contracts and registry ports but not the
 catalog. `src/shared/` is a leaf and imports neither the curriculum nor any
 application layer. `src/app/` reaches domain content only through the
-curriculum registry and does not import `domains`. `src/ui/` does not import
-`app`, `audio`, `domains`, or the catalog.
+curriculum registry and does not import `domains`; neither do the files directly
+under `src/`. `src/ui/` does not import `app`, `audio`, `domains`, or the
+catalog. The audio folders do not import the curriculum, and domain code does not
+import `curriculum/evidence`. A new folder under `src/domains/` is covered
+without a change to the lint configuration.
 
 | Area | Responsibility |
 | --- | --- |
-| [`src/shared/numeric/`](../src/shared/numeric/) | Browser-independent numeric validation. |
-| [`src/curriculum/`](../src/curriculum/) | `contracts.ts` (lesson, factor and evaluation contracts, audio-analysis policy helpers, `seedForTrial`), `registry.ts` (validation and `defineDomain`), `catalog.ts` (composition root), `evidence.ts` (claims and research sources), and `__golden__/evaluations.json`. |
-| `src/domains/<id>/` | Eight deterministic domains, each with `lessons.ts`, `evaluators.ts`, `model.ts`, and `index.ts`. `ensemble-dynamics` also has `config.ts` and a test-only `model.reference.test-helper.ts`. |
-| [`src/domains/support/`](../src/domains/support/) | `construction.ts` (definition builders) and `evaluation.ts` (`observable`, `result`, and `readNumber`, `readString`, `readBoolean`). |
-| [`src/learning/`](../src/learning/) | `stages.ts` (ordered stages); `inquiry/comparison.ts` (controlled A/B rule) and `inquiry/recording.ts` (recording blockers, factors for an attempt); `portfolio/` with `schema.ts` (persisted version 2 types, `StoragePort`, keys, limits), `aggregate.ts`, `validate.ts`, `compact.ts`, `repository.ts`; and `portfolio/legacy/` (version 1 schema, validation, migration). |
+| [`src/shared/`](../src/shared/) | Browser-independent helpers: `numeric/` (validation, seeded random numbers) and `harmony/chroma.ts` (chord templates and scores for the model and for recorded sound). |
+| [`src/curriculum/`](../src/curriculum/) | `contracts.ts` (lesson, factor and evaluation contracts, audio-analysis policy helpers, `seedForTrial`), `presentation.ts` (what a lesson looks and sounds like, as plain data), `registry.ts` (validation and `defineDomain`), `catalog.ts` (composition root), `evidence.ts` (claims and research sources), and `__golden__/evaluations.json`. |
+| `src/domains/<id>/` | Eight deterministic domains, each with `lessons.ts`, `evaluators.ts`, `presentation.ts`, `model.ts`, and `index.ts`. `ensemble-dynamics` also has `config.ts`. |
+| [`src/domains/support/`](../src/domains/support/) | `construction.ts` (definition builders) and `evaluation.ts` (`observable`, `result`, and `readNumber`, `readString`, `readBoolean`), `sound.ts` (helpers for scores). |
+| [`src/learning/`](../src/learning/) | `stages.ts` (ordered stages); `inquiry/comparison.ts` (controlled A/B rule) and `inquiry/recording.ts` (recording blockers, factors for an attempt); `portfolio/` with `schema.ts` (persisted version 2 types, `StoragePort`, keys, limits), `aggregate.ts`, `validate.ts`, `compact.ts`, `loss.ts`, `import.ts`, `repository.ts`; and `portfolio/legacy/` (version 1 schema, validation, migration). |
 | [`src/audio/analysis/`](../src/audio/analysis/) | Portable windowing, FFT-backed analysis, features, and ranked hypotheses. |
 | [`src/audio/protocol/`](../src/audio/protocol/) | Worker and AudioWorklet messages and frame-sequence accounting. |
 | [`src/audio/browser/`](../src/audio/browser/) | Media capture, file decoding, workers, AudioWorklet integration, and resource cleanup. |
-| [`src/ui/`](../src/ui/) | Presentational React components driven by supplied state and callbacks. `format.ts` holds shared formatters and `workbench/types.ts` the runtime view contract. `audio/` holds the audio input controls. |
-| [`src/app/`](../src/app/) | `App.tsx` (routing, focus, dialogs, layout); `portfolio/` (`usePortfolio.ts`, `browserStorage.ts`, `download.ts`); `routing/hashRoute.ts`; `workbench/` (lesson and playback controllers and `playbackStore.ts`); `audio/` (audio controllers and mapping of results to evaluations); and `demo/` (Pages-only seed and isolated storage). |
+| [`src/ui/`](../src/ui/) | Presentational React components driven by supplied state and callbacks. `figures/` draws the eight kinds of figure as SVG, `format.ts` holds shared formatters, and `workbench/types.ts` the runtime view contract. `audio/` holds the audio input controls. |
+| [`src/app/`](../src/app/) | `App.tsx` (routing, focus, dialogs, layout); `portfolio/` (`portfolioStore.ts` with its hook `usePortfolio.ts`, `browserStorage.ts`, `drafts.ts`, `readImportFile.ts`, `download.ts`); `routing/hashRoute.ts`; `workbench/` (lesson controller, shown runs, and their drawings); `playback/` (player, sound output, and the plan of sounds); `audio/` (audio controllers and mapping of results to evaluations); and `demo/` (Pages-only seed and isolated storage). |
 
 Domain logic, learning rules, and portable audio analysis do not use React, the
 DOM, storage, Worker, AudioWorklet, or media APIs. Lint rejects a denylist of
@@ -80,14 +86,16 @@ probes each import zone.
 ### Where new code goes
 
 - A lesson goes in its domain's `lessons.ts`, with its evaluator in
-  `evaluators.ts`, and the domain's `index.ts` registers both. A new domain is
+  `evaluators.ts` and its drawing and sound in `presentation.ts`. The domain's
+  `index.ts` registers all three. A new domain is
   added through `src/curriculum/catalog.ts`. There is no central evaluator
   switch.
 - Shared curriculum types and registry validation go in `src/curriculum/`.
   Generic numeric helpers go in `src/shared/`.
 - Definition and evaluation helpers shared by domains go in
   `src/domains/support/`.
-- Rendering goes in `src/ui/`. Stateful orchestration, routing, and browser
+- Rendering goes in `src/ui/`. A new kind of figure is a variant of `FigureSpec` in
+  `src/curriculum/presentation.ts` and a drawing in `src/ui/figures/`. Stateful orchestration, routing, and browser
   adapters (storage, downloads, media) go in `src/app/` or
   `src/audio/browser/`.
 - Tests are colocated as `*.test.ts(x)`. Shared test fixtures use the
@@ -101,7 +109,8 @@ with such factors supports controlled comparison of recorded audio, limited to
 those factors, and those factors feed the audio analysis. The registry
 validates the declarations. Claims and research sources come from
 `src/curriculum/evidence.ts`, and the registry can check that every lesson
-reference resolves. `seedForTrial` in `contracts.ts` derives a trial's random
+reference resolves. A lesson's `suggestedChange` names the setting that the task
+asks for; the interface shows it first. `seedForTrial` in `contracts.ts` derives a trial's random
 seed from the lesson and its factors.
 
 ## Application and lesson flow
@@ -116,11 +125,32 @@ fragment does not identify a lesson, `App` replaces it with the current valid
 route.
 
 `LessonWorkbenchController` and `useLessonController` manage factor input,
-evaluation, stage actions, playback, and optional audio requests. They pass a
+evaluation, stage actions, and optional audio requests. `LessonStageMedia` adds the
+drawing and the transport. They pass a
 view state to `src/ui/workbench/LessonWorkbench.tsx`. Numeric controls
 can retain an invalid draft without passing it to a domain model, and native
 form validation runs before a trial is recorded. A displayed audio observation
 waits for current analysis instead of falling back to a synthetic result.
+
+### Drawings and sound
+
+A domain's `presentation.ts` holds two pure functions per lesson: `figure(factors)`
+returns a `FigureSpec`, and `sound(factors, seconds)` returns a list of tones or the
+reason why there is nothing to play. Neither is stored. A recorded run is drawn
+again from its stored factors, so old portfolios gain the drawing without a
+migration. `src/ui/figures/` turns one or two specs of the same kind into one
+drawing with a shared scale. Before the prediction is committed it draws the axes
+only.
+
+The player in `src/app/playback/` schedules the tones on the audio clock and reads
+the playhead from the same clock while sound is on. Tones are planned one second
+ahead from animation frames; levels and frequencies are limited in `soundPlan.ts`.
+Sound is off until the learner turns it on, and a hidden page pauses.
+
+A run measured from a recording has no model figure. It shows the measured curve, and
+it cannot be played back, because the sound itself is not kept.
+
+### Stages and trials
 
 The workbench keeps an unrecorded preview separate from recorded evidence. A
 learner must commit a prediction before experimenting, and comparison requires
@@ -167,16 +197,16 @@ Step 13 is how a second tab learns about the write and reloads the record.
 
 Where in the code:
 
-- [src/ui/workbench/LessonWorkbench.tsx](../src/ui/workbench/LessonWorkbench.tsx): renders the controls and the preview.
+- [src/ui/workbench/InquiryStage.tsx](../src/ui/workbench/InquiryStage.tsx): renders each stage with its controls, drawing, and readings.
 - [src/app/workbench/useLessonController.ts](../src/app/workbench/useLessonController.ts): `updateFactor`, `recordCurrentRun`, and the other stage actions.
 - [src/curriculum/registry.ts](../src/curriculum/registry.ts): `evaluatorFor`; evaluators live in `src/domains/<id>/evaluators.ts`.
 - [src/learning/inquiry/recording.ts](../src/learning/inquiry/recording.ts) and [src/learning/portfolio/aggregate.ts](../src/learning/portfolio/aggregate.ts): recording rules and immutable attempt updates.
 - [src/app/portfolio/usePortfolio.ts](../src/app/portfolio/usePortfolio.ts) and [src/learning/portfolio/repository.ts](../src/learning/portfolio/repository.ts): autosave, cross-tab reload, load, save, and export.
 
-Playback advances with animation frames. Only the transport subscribes to
-playhead updates, which are published at 10 Hz, with immediate notifications
-when playback starts or stops. Stable memoized inputs keep playback from
-recomputing unchanged charts, comparisons, and evidence. If lesson rendering
+Playback advances with animation frames. Only the transport and the moving line
+subscribe to it: the line follows every frame, and the transport renders when its
+displayed tenth of a second changes. The drawing, comparison, and evidence are not
+rendered again. If lesson rendering
 fails, its error boundary can retry with the default factors without discarding
 saved attempts. `App` also manages focus after lesson and stage navigation;
 native dialogs restore focus when dismissed with Escape.
@@ -255,10 +285,9 @@ points, extension factor keys and values to 512, and display labels and trace
 series names to 256. Canonical identifiers are preserved.
 
 A compact serialized portfolio may contain at most 4 MiB of UTF-8 JSON. To meet
-that limit, compaction first reduces traces, then removes the oldest trials that
-are not needed for the comparison stage, and finally removes the oldest
-non-active attempts. It retains the active attempt and the two trials required
-at comparison and later stages. The UI reports compaction and storage failures.
+that limit, compaction reduces traces only. Removing runs or lessons is the
+learner's decision, so a portfolio that is still too large is not saved, and the
+UI asks for an export. The UI reports compaction and storage failures.
 If stored JSON is larger than 8 MiB, the app leaves the original value untouched,
 disables automatic persistence, and displays recovery guidance. If a stored
 version 2 record cannot be read, the repository first copies it to
@@ -266,20 +295,44 @@ version 2 record cannot be read, the repository first copies it to
 new portfolio; when that copy cannot be written and read back, it behaves as
 for oversized data. The same one-slot copy is made before a load rewrites a
 record, for example to drop attempts for lessons this build does not know; if
-that copy cannot be kept and the rewrite would drop attempts, the original stays
+that copy cannot be kept and the rewrite would drop anything, the original stays
 untouched and automatic saving is turned off. An older version 1 record that
-cannot be migrated is left in place and reported. An
+cannot be migrated is left in place, reported, and offered for download. An
 unknown active lesson falls back to the default lesson instead of discarding
 the other attempts, and an unreadable attempt, active or not, is left out on its
-own while the copy keeps the original. Clearing local work also removes the copy.
+own while the copy keeps the original. Readings, fields and answers this version
+does not know count as left out as well. Clearing local work also removes the copy.
 
 Each tab holds the portfolio in memory and saves the whole record. A tab
 reloads the record when another tab writes one of the app's keys (the browser
 `storage` event), keeping its own current lesson, so a later save does not
-discard work saved in another tab. A reload never rewrites the record; it may
-only take the backup copy, and a best-effort copy never replaces an existing
-one. If a tab cannot read what another tab stored, it keeps its own work and
-turns automatic saving off.
+discard work saved in another tab. A reload only reads. If a tab cannot open
+everything another tab stored, it keeps its own work and turns automatic saving
+off. If both tabs changed the same lesson and neither version goes on from the
+other, the tab that saves later keeps its version, copies the stored record to
+the backup slot first and says so; without room for that copy it stops saving.
+
+Unfinished answers and notes are not part of the portfolio. `drafts.ts` keeps them in
+`sessionStorage` under `musicaMathematica.drafts.portfolio` or `.demo`, for this tab
+only, until they are saved, the lesson is restarted, or local work is cleared.
+
+### Import
+
+An import reads a file in three steps, and the first two store nothing:
+
+1. `readPortfolioFile` limits the file to 8 MiB, parses it, and runs the validation
+   used for stored records. It also reads a version 1 record. It reports what the
+   file holds that this build cannot keep.
+2. `planPortfolioImport` compares each lesson with the one here: new, the same, a
+   continuation of the work here, or in conflict with it. Conflicts are never
+   selected by default. The learner chooses whole lessons; attempts are not merged.
+3. `commitPortfolioImport` writes the result once. When it replaces work, the complete
+   current portfolio goes to the backup slot first. If that copy cannot be kept, the
+   learner must download it before the import can go on. An import that would exceed the size limit is
+   refused instead of shortened, and a failed write leaves everything as it was.
+
+If another tab saves while the list is open, the list is worked out again. In the demo,
+an import goes to the demo portfolio only.
 
 Portfolio records never contain raw audio, encoded files, file names, media
 streams, object URLs, or device identifiers.
@@ -312,7 +365,9 @@ frames and sequence gaps, while the expensive analysis stays off the UI thread.
 
 Only Recorded-Onset Hypotheses can save an audio-derived controlled-comparison
 snapshot. Chord Hypotheses and Time-Varying Timbre show audio results as an
-additional observation; their controlled portfolio trials remain synthetic.
+additional observation; their controlled portfolio trials remain synthetic. Two runs
+are comparable only when they carry the same recording identifier, a random value
+that says nothing about the file.
 The [audio guide](LOCAL_AUDIO_METHOD.md) describes the algorithms, cleanup,
 privacy rules, and limits on interpretation.
 
@@ -327,14 +382,14 @@ Where in the code:
 - [src/audio/browser/worklets/captureProcessor.ts](../src/audio/browser/worklets/captureProcessor.ts): the AudioWorklet ring buffer.
 - [src/audio/browser/workerClient.ts](../src/audio/browser/workerClient.ts) and [src/audio/browser/analysisWorker.ts](../src/audio/browser/analysisWorker.ts): both sides of the Web Worker connection.
 - [src/audio/analysis/analysis.ts](../src/audio/analysis/analysis.ts): portable signal analysis and hypotheses.
-- [src/app/audio/mapAudioEvaluation.ts](../src/app/audio/mapAudioEvaluation.ts): `selectionToEvaluation` and `microphoneFrameToEvaluation`.
+- [src/app/audio/mapAudioEvaluation.ts](../src/app/audio/mapAudioEvaluation.ts): `localAudioToEvaluation`, for a finished segment and for the preview of a running capture.
 
 ## Builds and deployment
 
 `pnpm build` runs `vite build` without a separate type-check, and writes an
 origin-root bundle to `dist/`. `pnpm typecheck` covers the type-checking. `pnpm build:pages` runs Vite in `pages` mode, sets the base to
-`/musica-mathematica/`, rewrites the favicon path, makes application, worker,
-worklet, and font assets aware of that base, and enables isolated demo storage.
+`/musica-mathematica/`, makes application, worker,
+worklet, icon, and font assets aware of that base, adds the link preview tags, and enables isolated demo storage.
 
 ```mermaid
 flowchart LR
@@ -344,7 +399,7 @@ flowchart LR
     dist["dist/ (origin root)"]
   end
   subgraph ci [ci.yml]
-    civerify["pnpm verify on Node 22"]
+    civerify["pnpm verify on Node 22 and 24"]
   end
   subgraph pages [pages.yml, manual]
     checks["lint, typecheck, test:unit"]
@@ -354,23 +409,23 @@ flowchart LR
   site[GitHub Pages site]
   host[Any HTTPS static host]
   src --> verify -->|pnpm build| dist -->|copy files| host
-  src -.->|Dependabot PR or dispatch| civerify
+  src -.->|pull request, push to main, or dispatch| civerify
   src -.->|workflow_dispatch| checks --> pbuild -->|Pages artifact| deploy --> site
 ```
 
-On Dependabot-authored pull requests or manual dispatch, CI installs the frozen
-lockfile with Node 22 and runs `pnpm verify`. The GitHub Pages workflow is
+On pull requests, pushes to `main`, or manual dispatch, CI installs the frozen
+lockfile with Node 22 and Node 24 and runs `pnpm verify`. The GitHub Pages workflow is
 manual and restricted to the default branch. It runs `pnpm lint`,
 `pnpm typecheck` and `pnpm test:unit`, then builds, uploads and deploys the
-Pages artifact. Neither workflow runs on ordinary pushes, so `pnpm verify`
-before a change is the main gate. Only the
+Pages artifact. Pushes to other branches start no workflow, so run `pnpm verify`
+before a change. Only the
 deploy job receives Pages and identity-token write permissions. Repository
 settings, the live origin, response headers and cache behavior remain part of
 the deployment environment.
-`index.html` includes a same-origin meta Content Security Policy, with loopback
-WebSocket access and inline styles for Vite development. Production builds
-remove both (`vite.config.ts`). A deployed host should also send
-appropriate security headers.
+`index.html` includes a meta Content Security Policy for Vite development, with
+loopback WebSocket access and inline styles. Production builds replace it with a
+stricter one (`vite.config.ts`). A deployed host should also send the headers
+listed in [DEPLOYMENT.md](DEPLOYMENT.md#other-static-hosts).
 
 Where in the code: [vite.config.ts](../vite.config.ts) (both build modes),
 [.github/workflows/ci.yml](../.github/workflows/ci.yml),
@@ -406,9 +461,9 @@ each runs. Golden files pin evaluator output
 (`src/curriculum/__golden__/evaluations.json`, compared with a relative
 tolerance of 1e-6 because floating-point results differ across platforms) and
 the exported portfolio JSON (`src/learning/portfolio/golden-json.test.ts`). An
-intentional model change regenerates the evaluator golden file, and that diff is
-reviewed as a behavior change. The unit tests also check asset URLs in the Pages
-build.
+intentional model change regenerates the evaluator golden file with the command
+in CONTRIBUTING, and that diff is reviewed as a behavior change. The unit tests
+also check asset URLs in the Pages build and the policy in both builds.
 
 Local automated checks cannot establish browser permission behavior, microphone
 hardware behavior, codec availability, applied media constraints, deployed

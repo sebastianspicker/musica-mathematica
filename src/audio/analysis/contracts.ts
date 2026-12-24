@@ -4,6 +4,7 @@ export const AUDIO_ANALYSIS_LIMITS = Object.freeze({
   maximumFileBytes: 25 * 1024 * 1024,
   maximumDecodedSeconds: 90,
   maximumSelectionSeconds: 30,
+  maximumFileChannels: 8,
   supportedFrameSizes: [2048, 4096] as const,
   overlapRatio: 0.5,
   defaultQueueCapacity: 4,
@@ -58,7 +59,9 @@ export class AudioInputError extends Error {
     | "file-too-large"
     | "decoded-audio-too-long"
     | "invalid-selection"
-    | "decode-failed";
+    | "decode-failed"
+    | "too-many-channels"
+    | "analysis-timeout";
 
   constructor(code: AudioInputError["code"], message: string) {
     super(message);
@@ -98,19 +101,23 @@ export function validateMicrophoneDuration(durationSeconds: number): void {
   ) {
     throw new AudioInputError(
       "invalid-duration",
-      `Microphone capture must last ${AUDIO_ANALYSIS_LIMITS.minimumMicrophoneSeconds}–${AUDIO_ANALYSIS_LIMITS.maximumMicrophoneSeconds} seconds.`,
+      `A capture lasts ${AUDIO_ANALYSIS_LIMITS.minimumMicrophoneSeconds} to ${AUDIO_ANALYSIS_LIMITS.maximumMicrophoneSeconds} s.`,
     );
   }
 }
 
+// Sums such as 1.1 + 2.2 exceed 3.3 by a rounding error.
+const rangeToleranceSeconds = 1e-6;
+
+/** Returns the range, cut to the end of the audio. */
 export function validateAnalysisRange(range: AnalysisRange, decodedDurationSeconds: number): AnalysisRange {
   if (!isValidAnalysisRange(range, decodedDurationSeconds)) {
     throw new AudioInputError(
       "invalid-selection",
-      `Select a positive range of at most ${AUDIO_ANALYSIS_LIMITS.maximumSelectionSeconds} seconds inside the decoded audio.`,
+      `The audio is ${decodedDurationSeconds.toFixed(1)} s long. Choose a range of up to ${AUDIO_ANALYSIS_LIMITS.maximumSelectionSeconds} s inside it.`,
     );
   }
-  return Object.freeze({ startSeconds: range.startSeconds, endSeconds: range.endSeconds });
+  return Object.freeze({ startSeconds: range.startSeconds, endSeconds: Math.min(range.endSeconds, decodedDurationSeconds) });
 }
 
 function isValidAnalysisRange(range: AnalysisRange, decodedDurationSeconds: number): boolean {
@@ -121,7 +128,8 @@ function isValidAnalysisRange(range: AnalysisRange, decodedDurationSeconds: numb
     Number.isFinite(range.endSeconds),
     range.startSeconds >= 0,
     range.endSeconds > range.startSeconds,
-    range.endSeconds <= decodedDurationSeconds,
-    range.endSeconds - range.startSeconds <= AUDIO_ANALYSIS_LIMITS.maximumSelectionSeconds,
+    range.startSeconds < decodedDurationSeconds,
+    range.endSeconds <= decodedDurationSeconds + rangeToleranceSeconds,
+    range.endSeconds - range.startSeconds <= AUDIO_ANALYSIS_LIMITS.maximumSelectionSeconds + rangeToleranceSeconds,
   ].every(Boolean);
 }

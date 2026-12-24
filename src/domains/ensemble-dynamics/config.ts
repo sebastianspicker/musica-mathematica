@@ -1,13 +1,6 @@
 /** Configuration contract, bounds, and validation for the ensemble-dynamics domain model. */
 export type Topology = "all-to-all" | "leader-follower" | "sections" | "click-track";
 
-export type RepertoireTexture =
-  | "pulse"
-  | "drone"
-  | "call-response"
-  | "rubato"
-  | "dense-rhythm";
-
 export type EnsembleConfig = {
   musicianCount: number;
   tempoBpm: number;
@@ -16,7 +9,6 @@ export type EnsembleConfig = {
   latencySeconds: number;
   jitterSeconds: number;
   topology: Topology;
-  repertoireTexture: RepertoireTexture;
   clickTrackStrength: number;
 };
 
@@ -29,59 +21,6 @@ export const ensembleConfigBounds = {
   jitterSeconds: { min: 0, max: 0.08, step: 0.001 },
   clickTrackStrength: { min: 0, max: 4, step: 0.05 },
 } as const;
-
-export type TextureProfile = {
-  tempoSpreadMultiplier: number;
-  peerCouplingMultiplier: number;
-  clickTrackMultiplier: number;
-  latencyBudgetMultiplier: number;
-  jitterPenaltyMultiplier: number;
-};
-
-export function textureProfile(texture: RepertoireTexture): TextureProfile {
-  switch (texture) {
-    case "drone":
-      return {
-        tempoSpreadMultiplier: 0.45,
-        peerCouplingMultiplier: 0.45,
-        clickTrackMultiplier: 0.25,
-        latencyBudgetMultiplier: 1.8,
-        jitterPenaltyMultiplier: 0.5,
-      };
-    case "call-response":
-      return {
-        tempoSpreadMultiplier: 0.75,
-        peerCouplingMultiplier: 0.7,
-        clickTrackMultiplier: 0.6,
-        latencyBudgetMultiplier: 1.35,
-        jitterPenaltyMultiplier: 0.7,
-      };
-    case "rubato":
-      return {
-        tempoSpreadMultiplier: 0.55,
-        peerCouplingMultiplier: 0.65,
-        clickTrackMultiplier: 0.25,
-        latencyBudgetMultiplier: 1.45,
-        jitterPenaltyMultiplier: 0.8,
-      };
-    case "dense-rhythm":
-      return {
-        tempoSpreadMultiplier: 1.25,
-        peerCouplingMultiplier: 1.2,
-        clickTrackMultiplier: 1.25,
-        latencyBudgetMultiplier: 0.62,
-        jitterPenaltyMultiplier: 1.7,
-      };
-    case "pulse":
-      return {
-        tempoSpreadMultiplier: 1,
-        peerCouplingMultiplier: 1,
-        clickTrackMultiplier: 1,
-        latencyBudgetMultiplier: 1,
-        jitterPenaltyMultiplier: 1,
-      };
-  }
-}
 
 export function assertValidEnsembleConfig(config: EnsembleConfig): void {
   assertBoundedNumber("musicianCount", config.musicianCount, ensembleConfigBounds.musicianCount);
@@ -111,9 +50,6 @@ export function assertValidEnsembleConfig(config: EnsembleConfig): void {
   if (!validTopologyValues.has(config.topology)) {
     throw new RangeError("topology must be a supported ensemble topology.");
   }
-  if (!validTextureValues.has(config.repertoireTexture)) {
-    throw new RangeError("repertoireTexture must be a supported repertoire texture.");
-  }
 }
 
 function assertBoundedNumber(
@@ -133,14 +69,6 @@ const validTopologyValues = new Set<Topology>([
   "click-track",
 ]);
 
-const validTextureValues = new Set<RepertoireTexture>([
-  "pulse",
-  "drone",
-  "call-response",
-  "rubato",
-  "dense-rhythm",
-]);
-
 /** The live default configuration used by the ensemble-dynamics evaluators. */
 export const defaultConfig: EnsembleConfig = {
   musicianCount: 8,
@@ -150,6 +78,5 @@ export const defaultConfig: EnsembleConfig = {
   latencySeconds: 0.018,
   jitterSeconds: 0,
   topology: "all-to-all",
-  repertoireTexture: "pulse",
   clickTrackStrength: 0,
 };

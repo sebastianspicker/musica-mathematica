@@ -14,6 +14,8 @@ declare abstract class AudioWorkletProcessor {
 }
 declare function registerProcessor(name: string, processorCtor: new (options: AudioWorkletNodeOptions) => AudioWorkletProcessor): void;
 
+// Frames count samples, so a 96 kHz device would halve their length; averaging brings it back near 48 kHz.
+const REDUCTION = Math.max(1, Math.round(sampleRate / 48_000));
 const PROCESSOR_NAME = "musica-mathematica-capture";
 
 function isWorkletAttachMessage(message: unknown): message is WorkletAttachMessage {
@@ -40,6 +42,8 @@ class CaptureProcessor extends AudioWorkletProcessor {
   private readonly ring: Float32Array;
   private outputPort: MessagePort | null = null;
   private ringIndex = 0;
+  private pendingSum = 0;
+  private pendingCount = 0;
   private sampleCount = 0;
   private sequence = 0;
   private credits = 0;
@@ -68,7 +72,12 @@ class CaptureProcessor extends AudioWorkletProcessor {
     const channel = inputs.at(0)?.at(0);
     if (!channel) return true;
     for (let index = 0; index < channel.length; index += 1) {
-      this.captureSample(channel[index]);
+      this.pendingSum += channel[index];
+      this.pendingCount += 1;
+      if (this.pendingCount < REDUCTION) continue;
+      this.captureSample(this.pendingSum / REDUCTION);
+      this.pendingSum = 0;
+      this.pendingCount = 0;
     }
     return true;
   }
@@ -87,7 +96,7 @@ class CaptureProcessor extends AudioWorkletProcessor {
   private postEndMarker(): void {
     if (this.accepting || this.endPosted || !this.outputPort) return;
     this.endPosted = true;
-    const message: WorkerStreamEndMessage = { type: "audio-stream-end" };
+    const message: WorkerStreamEndMessage = { type: "audio-stream-end", droppedBefore: this.droppedFrames };
     this.outputPort.postMessage(message);
   }
 
@@ -116,7 +125,7 @@ class CaptureProcessor extends AudioWorkletProcessor {
       frame: {
         sequence,
         startSample: this.sampleCount - this.frameSize,
-        sampleRateHz: sampleRate,
+        sampleRateHz: sampleRate / REDUCTION,
         samples,
         droppedBefore: this.droppedFrames,
       },

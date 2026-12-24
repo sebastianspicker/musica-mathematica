@@ -71,14 +71,21 @@ describe("recordingBlocker", () => {
 
   it("requires a fresh analysis from the selected file source", () => {
     expect(recordingBlocker(attempt, "file", null, onsetLesson))
-      .toBe("Capture or decode a bounded local segment before recording a microphone or file analysis.");
+      .toBe("Analyse a recording or an audio file before you record a run.");
     expect(recordingBlocker(attempt, "microphone", fileEvaluation, onsetLesson))
-      .toBe("Analyze a fresh bounded segment from the selected source before recording a run.");
+      .toBe("Analyse sound from the chosen source before you record a run.");
+  });
+
+  it("waits for a running capture or analysis, but never holds up the model", () => {
+    expect(recordingBlocker(attempt, "file", fileEvaluation, onsetLesson, true)).toBe("Wait until the capture has finished.");
+    expect(recordingBlocker(attempt, "microphone", null, onsetLesson, true)).toBe("Wait until the capture has finished.");
+    expect(recordingBlocker(attempt, "synthetic", null, onsetLesson, true)).toBeUndefined();
+    expect(recordingBlocker(attempt, "file", fileEvaluation, onsetLesson, false)).toBeUndefined();
   });
 
   it("allows file recording only in a lesson with audio analysis factors", () => {
     expect(recordingBlocker(attempt, "file", fileEvaluation, onsetLesson)).toBeUndefined();
     expect(recordingBlocker(attempt, "file", fileEvaluation, otherLesson))
-      .toBe("Local audio is an observation appendix in this lesson. Use the synthetic model for a controlled A/B run.");
+      .toBe("In this lesson your own sound is only for exploring. Use the model for the two runs that you compare.");
   });
 });

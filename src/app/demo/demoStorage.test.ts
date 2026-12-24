@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { curriculumRegistry } from "../../curriculum/catalog";
+import { clearPortfolio } from "../../learning/portfolio/repository";
 import {
   legacyPortfolioStorageKey,
+  portfolioBackupStorageKey,
   portfolioStorageKey,
   type StoragePort,
 } from "../../learning/portfolio/schema";
@@ -53,7 +55,34 @@ describe("createDemoStorage", () => {
     expect(tabB.getItem(portfolioStorageKey)).toContain('"stage":"compare"');
   });
 
-  it("reports backing write failures while keeping the demo readable in memory", () => {
+  it("never reads a value that could not be written as if it were stored", () => {
+    const values = new Map([[demoPortfolioStorageKey, "old"]]);
+    const storage = createDemoStorage(curriculumRegistry, { ...mapStorage(values), setItem: () => { throw new Error("quota"); } });
+    expect(() => storage.setItem(portfolioStorageKey, "new")).toThrow("quota");
+    expect(storage.getItem(portfolioStorageKey)).toBe("old");
+  });
+
+  it("keeps its own copy slot and removes it with a reset", () => {
+    const values = new Map([[portfolioStorageKey, "ordinary"], [portfolioBackupStorageKey, "ordinary copy"]]);
+    const storage = createDemoStorage(curriculumRegistry, mapStorage(values));
+    expect(storage.getItem(portfolioBackupStorageKey)).toBeNull();
+    storage.setItem(portfolioStorageKey, "demo");
+    storage.setItem(portfolioBackupStorageKey, "demo copy");
+    expect(storage.getItem(portfolioBackupStorageKey)).toBe("demo copy");
+    expect(values.get("musicaMathematica.demo.learning.v2.backup")).toBe("demo copy");
+
+    expect(clearPortfolio(storage)).toBe("cleared");
+    expect(Object.fromEntries(values)).toEqual({ [portfolioStorageKey]: "ordinary", [portfolioBackupStorageKey]: "ordinary copy" });
+  });
+
+  it("can be reset without any browser storage", () => {
+    const storage = createDemoStorage(curriculumRegistry, undefined);
+    expect(() => storage.setItem(portfolioStorageKey, "changed demo")).toThrow("unavailable");
+    expect(clearPortfolio(storage)).toBe("cleared");
+    expect(storage.getItem(portfolioStorageKey)).toContain('"stage":"compare"');
+  });
+
+  it("reports backing write failures and still offers the example", () => {
     const storage = createDemoStorage(curriculumRegistry, {
       getItem: () => null,
       setItem: () => { throw new Error("quota"); },
@@ -61,7 +90,7 @@ describe("createDemoStorage", () => {
     });
 
     expect(() => storage.setItem(portfolioStorageKey, "changed demo")).toThrow("quota");
-    expect(storage.getItem(portfolioStorageKey)).toBe("changed demo");
+    expect(storage.getItem(portfolioStorageKey)).toContain('"stage":"compare"');
     expect(() => storage.removeItem(portfolioStorageKey)).toThrow("blocked");
   });
 });

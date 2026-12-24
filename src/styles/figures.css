@@ -1,0 +1,47 @@
+/* Lesson drawings. The SVG is as wide as its box, so its text is never scaled down. */
+
+.mm-figure {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--mm-font);
+  font-variant-numeric: tabular-nums lining-nums;
+  overflow: visible;
+}
+
+.mm-stroke-ink { stroke: var(--mm-ink); }
+.mm-stroke-accent { stroke: var(--mm-accent); }
+.mm-stroke-edge { stroke: var(--mm-edge); }
+.mm-stroke-hair { stroke: var(--mm-hair); }
+
+.mm-fill-ink { fill: var(--mm-ink); }
+.mm-fill-accent { fill: var(--mm-accent); }
+.mm-fill-edge { fill: var(--mm-edge); }
+.mm-fill-hair { fill: var(--mm-hair); }
+.mm-fill-paper { fill: var(--mm-paper); }
+
+.mm-text-ink { fill: var(--mm-ink); }
+.mm-text-accent { fill: var(--mm-accent); }
+.mm-text-muted { fill: var(--mm-ink-2); }
+.mm-text-paper { fill: var(--mm-paper); }
+.mm-text-medium { font-weight: 500; }
+.mm-text-bold { font-weight: 750; }
+.mm-text-halo { stroke: var(--mm-paper); stroke-width: 6px; stroke-linejoin: round; paint-order: stroke; }
+
+.mm-figure__playhead { stroke: var(--mm-ink); }
+
+@media (forced-colors: active) {
+  .mm-stroke-ink,
+  .mm-stroke-edge,
+  .mm-stroke-hair,
+  .mm-figure__playhead { stroke: CanvasText; }
+  .mm-stroke-accent { stroke: Highlight; }
+  .mm-fill-ink,
+  .mm-text-ink,
+  .mm-text-muted { fill: CanvasText; }
+  .mm-fill-accent,
+  .mm-text-accent { fill: Highlight; }
+  .mm-fill-paper,
+  .mm-text-paper { fill: Canvas; }
+  .mm-text-halo { stroke: Canvas; }
+}

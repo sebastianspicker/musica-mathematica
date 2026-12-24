@@ -34,56 +34,90 @@ describe("portfolio byte compaction", () => {
       .toBe("a".repeat(16_383));
   });
 
-  it("reduces traces and oldest excess trials while preserving comparison trials", () => {
+  it("thins traces only as far as the limit needs", () => {
     const curriculum = curriculumWithLessons(8);
-    const attempts = Object.fromEntries(Array.from({ length: 8 }, (_, index) => {
-      const lessonId = `lesson-${index}`;
-      const stage = index === 0 ? "compare" as const : "experiment" as const;
-      const attempt = attemptFor(lessonId, stage, 12, true, index);
-      return [attemptKey("phase-proportion", lessonId), attempt];
-    }));
-    const portfolio: LearningPortfolioV2 = {
-      version: 2,
-      active: { labId: "phase-proportion", lessonId: "lesson-0" },
-      attempts,
+    const pointsLeft = (lessons: number) => {
+      const attempts = Object.fromEntries(Array.from({ length: lessons }, (_, index) => [
+        attemptKey("phase-proportion", `lesson-${index}`),
+        attemptFor(`lesson-${index}`, "experiment", 12, true, index),
+      ]));
+      const prepared = preparePortfolio({ version: 2, active: { labId: "phase-proportion", lessonId: "lesson-0" }, attempts }, curriculum);
+      expect(prepared.byteLength).toBeLessThanOrEqual(maximumPortfolioJsonBytes);
+      const trials = Object.values(prepared.portfolio?.attempts ?? {}).flatMap((attempt) => attempt.trials);
+      expect(trials).toHaveLength(lessons * 12);
+      return [prepared.normalizationStatus, new Set(trials.map((trial) => trial.trace.length))];
     };
 
-    const prepared = preparePortfolio(portfolio, curriculum);
-    const active = prepared.portfolio?.attempts["phase-proportion:lesson-0"];
-
-    expect(prepared.normalizationStatus).toBe("compacted");
-    expect(prepared.byteLength).toBeLessThanOrEqual(maximumPortfolioJsonBytes);
-    expect(active).toBeDefined();
-    expect(active?.trials.length).toBeGreaterThanOrEqual(2);
-    expect(Object.values(prepared.portfolio?.attempts ?? {}).some(
-      (attempt) => attempt.trials.length < 12,
-    )).toBe(true);
-    expect(Object.values(prepared.portfolio?.attempts ?? {}).every(
-      (attempt) => attempt.trials.every((trial) => trial.trace.length === 0),
-    )).toBe(true);
+    expect(pointsLeft(2)).toEqual(["unchanged", new Set([256])]);
+    expect(pointsLeft(3)).toEqual(["compacted", new Set([128])]);
+    expect(pointsLeft(4)).toEqual(["compacted", new Set([64])]);
   }, 30_000);
 
-  it("removes the oldest nonactive attempts only after required content is protected", () => {
+  it("removes neither runs nor lessons when traces are not enough", () => {
     const curriculum = curriculumWithLessons(72);
-    const attempts = Object.fromEntries(Array.from({ length: 72 }, (_, index) => {
-      const lessonId = `lesson-${index}`;
-      const attempt = attemptFor(lessonId, "debrief", 2, false, index);
-      return [attemptKey("phase-proportion", lessonId), attempt];
-    }));
-    const portfolio: LearningPortfolioV2 = {
-      version: 2,
-      active: { labId: "phase-proportion", lessonId: "lesson-0" },
-      attempts,
-    };
+    const attempts = Object.fromEntries(Array.from({ length: 72 }, (_, index) => [
+      attemptKey("phase-proportion", `lesson-${index}`),
+      attemptFor(`lesson-${index}`, "debrief", 2, false, index),
+    ]));
+    const portfolio: LearningPortfolioV2 = { version: 2, active: { labId: "phase-proportion", lessonId: "lesson-0" }, attempts };
 
     const prepared = preparePortfolio(portfolio, curriculum);
 
-    expect(prepared.normalizationStatus).toBe("compacted");
-    expect(prepared.byteLength).toBeLessThanOrEqual(maximumPortfolioJsonBytes);
-    expect(prepared.portfolio?.attempts).toHaveProperty("phase-proportion:lesson-0");
-    expect(prepared.portfolio?.attempts["phase-proportion:lesson-0"]?.trials).toHaveLength(2);
-    expect(Object.keys(prepared.portfolio?.attempts ?? {}).length).toBeLessThan(72);
-    expect(prepared.portfolio?.attempts).not.toHaveProperty("phase-proportion:lesson-1");
+    expect(prepared.normalizationStatus).toBe("blocked");
+    expect(prepared.portfolio).toEqual(portfolio);
+    expect(prepared.json).toBeUndefined();
+  }, 30_000);
+});
+
+describe("hostile stored data", () => {
+  const curriculum = curriculumWithLessons(3);
+  const text = JSON.stringify({
+    version: 2,
+    active: { labId: "phase-proportion", lessonId: "lesson-0" },
+    attempts: Object.fromEntries(["experiment", "debrief", "predict"].map((stage, index) => [
+      `phase-proportion:lesson-${index}`,
+      { ...attemptFor(`lesson-${index}`, stage as LessonAttemptV2["stage"], stage === "predict" ? 0 : 3, false, index), prediction: "short" },
+    ])),
+  });
+
+  it("neither pollutes prototypes nor fails on deep nesting or doubled lessons", () => {
+    const nested = `${"[".repeat(100_000)}${"]".repeat(100_000)}`;
+    const hostile = text
+      .replace('"factors":{', '"factors":{"__proto__":{"polluted":true},"constructor":1,')
+      .replace('"attempts":{', `"attempts":{"__proto__":{"polluted":true},"constructor":{},"deep":${nested},"again":${JSON.stringify(attemptFor("lesson-0", "predict", 0, false, 0))},`);
+    const prepared = preparePortfolio(JSON.parse(hostile), curriculum);
+    expect(Object.keys(prepared.portfolio?.attempts ?? {}).sort()).toEqual(["phase-proportion:lesson-0", "phase-proportion:lesson-1", "phase-proportion:lesson-2"]);
+    expect(prepared.portfolio?.attempts["phase-proportion:lesson-0"]?.trials).toHaveLength(3);
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+  });
+
+  it("gives a stable result for 300 damaged copies", () => {
+    let seed = 20_261_224;
+    const random = (limit: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % limit;
+    };
+    const junk = [null, -1, 1e308, "", " \u{1F3BC} ", [], {}, true, "x".repeat(20_000), "2026", "compare"];
+    const damage = (value: unknown): unknown => {
+      if (typeof value !== "object" || value === null || random(12) === 0) return junk[random(junk.length)];
+      const copy = (Array.isArray(value) ? [...value] : { ...value }) as Record<string, unknown>;
+      const keys = Object.keys(copy);
+      const key = keys[random(Math.max(keys.length, 1))];
+      if (key === undefined) return copy;
+      if (random(5) === 0) delete copy[key];
+      else copy[key] = damage(copy[key]);
+      return copy;
+    };
+    let opened = 0;
+    for (let round = 0; round < 300; round += 1) {
+      const parsed = JSON.parse(text) as { attempts: unknown };
+      const first = preparePortfolio(JSON.parse(JSON.stringify({ ...parsed, attempts: damage(parsed.attempts) })), curriculum);
+      if (first.json === undefined) continue;
+      opened += 1;
+      const second = preparePortfolio(JSON.parse(first.json), curriculum);
+      expect(second).toMatchObject({ json: first.json, normalizationStatus: "unchanged" });
+    }
+    expect(opened).toBeGreaterThan(150);
   }, 30_000);
 });
 
@@ -112,7 +146,7 @@ function lesson(id: string): LessonDefinition {
     predictionPrompt: "Predict",
     experimentPrompt: "Experiment",
     interpretationPrompt: "Interpret",
-    transferPrompt: "Transfer",
+    transferPrompt: "Transfer", performPrompt: "Play.", suggestedChange: { factorId: "factor", value: 1 }, keyObservableIds: [],
     factors: [{
       id: "factor",
       kind: "number",

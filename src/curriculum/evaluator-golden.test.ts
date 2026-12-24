@@ -1,3 +1,6 @@
+import { writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { curriculumRegistry } from "./catalog";
 import { defaultFactorsFor, type FactorValue, type LessonDefinition } from "./contracts";
@@ -40,39 +43,39 @@ const ABSOLUTE_TOLERANCE = 1e-9;
  * Structural equality with a numeric tolerance. Math implementations differ in
  * their final floating-point bits across platforms (see e24d45e), and the
  * ensemble simulation accumulates those differences, so exact equality is not
- * portable. Returns the first differing path, or undefined when equal.
+ * portable. Returns every differing path.
  */
-function firstDifference(actual: unknown, expected: unknown, path: string): string | undefined {
+function differences(actual: unknown, expected: unknown, path: string): string[] {
   if (typeof actual === "number" && typeof expected === "number") {
     const scale = Math.max(Math.abs(actual), Math.abs(expected));
     return Math.abs(actual - expected) <= Math.max(ABSOLUTE_TOLERANCE, RELATIVE_TOLERANCE * scale)
-      ? undefined
-      : `${path}: ${actual} != ${expected}`;
+      ? []
+      : [`${path}: ${actual} != ${expected}`];
   }
   if (Array.isArray(actual) && Array.isArray(expected)) {
-    if (actual.length !== expected.length) return `${path}: length ${actual.length} != ${expected.length}`;
-    for (let index = 0; index < actual.length; index += 1) {
-      const difference = firstDifference(actual[index], expected[index], `${path}[${index}]`);
-      if (difference) return difference;
-    }
-    return undefined;
+    if (actual.length !== expected.length) return [`${path}: length ${actual.length} != ${expected.length}`];
+    return actual.flatMap((entry, index) => differences(entry, expected[index], `${path}[${index}]`));
   }
   if (typeof actual === "object" && actual !== null && typeof expected === "object" && expected !== null
     && !Array.isArray(actual) && !Array.isArray(expected)) {
     const actualKeys = Object.keys(actual);
     const expectedKeys = Object.keys(expected);
-    if (actualKeys.join() !== expectedKeys.join()) return `${path}: keys ${actualKeys.join()} != ${expectedKeys.join()}`;
-    for (const key of actualKeys) {
-      const difference = firstDifference(
-        (actual as Record<string, unknown>)[key],
-        (expected as Record<string, unknown>)[key],
-        `${path}.${key}`,
-      );
-      if (difference) return difference;
-    }
-    return undefined;
+    if (actualKeys.join() !== expectedKeys.join()) return [`${path}: keys ${actualKeys.join()} != ${expectedKeys.join()}`];
+    return actualKeys.flatMap((key) => differences(
+      (actual as Record<string, unknown>)[key],
+      (expected as Record<string, unknown>)[key],
+      `${path}.${key}`,
+    ));
   }
-  return Object.is(actual, expected) ? undefined : `${path}: ${String(actual)} != ${String(expected)}`;
+  return Object.is(actual, expected) ? [] : [`${path}: ${String(actual)} != ${String(expected)}`];
+}
+
+const goldenPath = resolve(dirname(fileURLToPath(import.meta.url)), "__golden__/evaluations.json");
+
+function rewriteGolden(golden: Record<string, unknown>): never {
+  if (process.env.CI) throw new Error("UPDATE_GOLDEN is refused when CI is set.");
+  writeFileSync(goldenPath, `${JSON.stringify(golden, null, 2)}\n`);
+  throw new Error("Golden file rewritten; review the diff and rerun.");
 }
 
 describe("evaluator golden outputs", () => {
@@ -83,8 +86,9 @@ describe("evaluator golden outputs", () => {
       golden[`${lesson.domainId}/${lesson.id}/variant`] = characterize(lesson, variantFactorsFor(lesson));
     }
 
-    // An intentional model change regenerates the fixture from the new output;
+    // An intentional model change regenerates the fixture with UPDATE_GOLDEN=1;
     // review that diff as a behavior change, never as test maintenance.
-    expect(firstDifference(golden, committedGolden, "golden")).toBeUndefined();
+    if (process.env.UPDATE_GOLDEN === "1") rewriteGolden(golden);
+    expect(differences(golden, committedGolden, "golden").slice(0, 20)).toEqual([]);
   });
 });

@@ -8,13 +8,13 @@ const workerClient = vi.hoisted(() => ({
 
 const fileInput = vi.hoisted(() => ({
   decodeAudioSelection: vi.fn(),
+  probeAudioDuration: vi.fn(),
 }));
 
 vi.mock("../../audio/browser/workerClient", () => workerClient);
-vi.mock("../../audio/browser/fileInput", () => fileInput);
-vi.mock("./mapAudioEvaluation", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./mapAudioEvaluation")>(),
-  selectionToEvaluation: vi.fn(() => ({ headline: "Local audio observation" })),
+vi.mock("../../audio/browser/fileInput", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../audio/browser/fileInput")>(),
+  ...fileInput,
 }));
 vi.mock("../../audio/browser/runtime", () => ({
   captureProcessorModuleUrl: "/capture.js",
@@ -22,11 +22,17 @@ vi.mock("../../audio/browser/runtime", () => ({
   createStreamingAnalysisWorker: vi.fn(),
 }));
 
-import { analyzeFileSelection, startMicrophoneAnalysis } from "./audioInputAnalysis";
+import { AudioInputError } from "../../audio/analysis/contracts";
+import type { AudioSelectionSummary } from "../../audio/analysis/analysis";
+import { analyzeFileSelection, microphoneErrorMessage, readFileLength, startMicrophoneAnalysis } from "./audioInputAnalysis";
+
+const summary = { durationSeconds: 5, frameCount: 200, soundingFrameCount: 150 } as AudioSelectionSummary;
+const queue = { accepted: true, staleFrames: 0, sequenceGaps: 0 };
 
 class AudioContextHarness {
   static instances: AudioContextHarness[] = [];
-  readonly state = "running";
+  state = "running";
+  onstatechange: (() => void) | null = null;
   readonly close = vi.fn(() => Promise.resolve());
   readonly resume = vi.fn(() => Promise.resolve());
 
@@ -71,8 +77,8 @@ function microphoneStream() {
 
 function stateHarness() {
   return {
-    onAnalysis: vi.fn(),
-    setBusy: vi.fn(),
+    setAudio: vi.fn(),
+    setPhase: vi.fn(),
     setStatus: vi.fn(),
   };
 }
@@ -80,12 +86,13 @@ function stateHarness() {
 function startRequest(gate: AnalysisRequestGate, state = stateHarness()) {
   return {
     request: {
-      analysisSettings: {},
       durationSeconds: 5,
       frameSize: 2_048 as const,
       gate,
       state,
       setSettings: vi.fn(),
+      onCapturing: vi.fn<(finishEarly: () => void) => void>(),
+      onCaptureStart: vi.fn(),
     },
     state,
   };
@@ -127,7 +134,7 @@ describe("microphone analysis orchestration", () => {
     expect(stop).toHaveBeenCalledOnce();
     expect(preparation.stop).toHaveBeenCalled();
     expect(close).toHaveBeenCalledOnce();
-    expect(state.setBusy).toHaveBeenLastCalledWith(false);
+    expect(state.setPhase).toHaveBeenLastCalledWith("idle");
     expect(preparation.connect).not.toHaveBeenCalled();
     resumeContext();
     await Promise.resolve();
@@ -144,13 +151,13 @@ describe("microphone analysis orchestration", () => {
     const options = workerClient.prepareMicrophoneAnalysisPipeline.mock.calls[0][1];
     options.onError("worker failed before permission");
     expect(preparation.stop).toHaveBeenCalledOnce();
-    expect(state.setBusy).toHaveBeenLastCalledWith(false);
+    expect(state.setPhase).toHaveBeenLastCalledWith("idle");
     const { stream, stop } = microphoneStream();
     grantPermission(stream);
     await started;
     expect(stop).toHaveBeenCalledOnce();
     expect(preparation.connect).not.toHaveBeenCalled();
-    expect(request.setSettings).not.toHaveBeenCalled();
+    expect(request.setSettings.mock.calls).toEqual([[null]]);
     expect(AudioContextHarness.instances[0].close).toHaveBeenCalledOnce();
   });
 
@@ -189,9 +196,8 @@ describe("microphone analysis orchestration", () => {
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve(stream)) } });
     const pipeline = {
       finish: vi.fn(() => Promise.resolve({
-        result: null,
-        temporal: { onsetTimesSeconds: [], tempoHypotheses: [], meterHypotheses: [] },
-        queue: { accepted: true, staleFrames: 0, sequenceGaps: 0 },
+        summary,
+        queue,
       })),
       stop: vi.fn(),
     };
@@ -207,8 +213,8 @@ describe("microphone analysis orchestration", () => {
 
     expect(stop).toHaveBeenCalledOnce();
     expect(pipeline.finish).toHaveBeenCalledOnce();
-    expect(state.setBusy).toHaveBeenLastCalledWith(false);
-    expect(state.setStatus).toHaveBeenLastCalledWith(expect.stringContaining("segment complete"));
+    expect(state.setPhase).toHaveBeenLastCalledWith("idle");
+    expect(state.setStatus).toHaveBeenLastCalledWith("Done. 5.0 s analysed. The audio was not kept.");
   });
 
   it("ends the segment and says so when the microphone disconnects", async () => {
@@ -216,9 +222,8 @@ describe("microphone analysis orchestration", () => {
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve(stream)) } });
     const pipeline = {
       finish: vi.fn(() => Promise.resolve({
-        result: null,
-        temporal: { onsetTimesSeconds: [], tempoHypotheses: [], meterHypotheses: [] },
-        queue: { accepted: true, staleFrames: 0, sequenceGaps: 0 },
+        summary,
+        queue,
       })),
       stop: vi.fn(),
     };
@@ -227,10 +232,10 @@ describe("microphone analysis orchestration", () => {
 
     await startMicrophoneAnalysis(request);
     track.onended?.call(track, new Event("ended"));
-    await vi.waitFor(() => expect(state.setBusy).toHaveBeenLastCalledWith(false));
+    await vi.waitFor(() => expect(state.setPhase).toHaveBeenLastCalledWith("idle"));
 
     expect(pipeline.finish).toHaveBeenCalledOnce();
-    expect(state.setStatus).toHaveBeenLastCalledWith(expect.stringContaining("disconnected"));
+    expect(state.setStatus).toHaveBeenLastCalledWith(expect.stringContaining("stopped early"));
   });
 
   it("tears down prepared resources and acquired tracks when pipeline connection fails", async () => {
@@ -249,8 +254,124 @@ describe("microphone analysis orchestration", () => {
     expect(stop).toHaveBeenCalledOnce();
     expect(preparation.stop).toHaveBeenCalledOnce();
     expect(AudioContextHarness.instances[0].close).toHaveBeenCalledOnce();
-    expect(state.setBusy).toHaveBeenLastCalledWith(false);
-    expect(state.setStatus).toHaveBeenLastCalledWith("setup failed");
+    expect(state.setPhase).toHaveBeenLastCalledWith("idle");
+    expect(state.setStatus).toHaveBeenLastCalledWith("The microphone could not be started.");
+  });
+
+  function capturing(finish = vi.fn(() => Promise.resolve({ summary: summary as AudioSelectionSummary | null, queue }))) {
+    const microphone = microphoneStream();
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve(microphone.stream)) } });
+    const pipeline = { finish, stop: vi.fn() };
+    workerClient.prepareMicrophoneAnalysisPipeline.mockReturnValue({ connect: vi.fn(() => Promise.resolve(pipeline)), stop: vi.fn() });
+    const requestGate = gateHarness();
+    return { ...microphone, ...startRequest(requestGate.gate), pipeline, requestGate };
+  }
+
+  it("goes through its phases, tells the lesson before the microphone opens, and forgets old device settings", async () => {
+    const { request, state, track } = capturing();
+    await startMicrophoneAnalysis(request);
+    track.onended?.call(track, new Event("ended"));
+    await vi.waitFor(() => expect(state.setPhase).toHaveBeenLastCalledWith("idle"));
+
+    expect(state.setPhase.mock.calls.flat()).toEqual(["preparing", "permission", "capturing", "finishing", "idle"]);
+    expect(request.onCaptureStart).toHaveBeenCalledOnce();
+    expect(request.onCaptureStart.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(navigator.mediaDevices.getUserMedia).mock.invocationCallOrder[0],
+    );
+    expect(request.setSettings.mock.calls).toEqual([[null], [{ sampleRate: 48_000 }]]);
+  });
+
+  it("keeps the result of a capture that the learner ends early", async () => {
+    const { pipeline, request, state, stop } = capturing();
+    await startMicrophoneAnalysis(request);
+    request.onCapturing.mock.calls[0][0]();
+    await vi.waitFor(() => expect(state.setPhase).toHaveBeenLastCalledWith("idle"));
+
+    expect(stop).toHaveBeenCalledOnce();
+    expect(pipeline.finish).toHaveBeenCalledOnce();
+    expect(state.setAudio).toHaveBeenLastCalledWith({ source: "microphone", segmentId: expect.any(String), summary, droppedFrames: 0 });
+  });
+
+  it("throws a cancelled capture away and stops the tracks", async () => {
+    const { pipeline, request, requestGate, state, stop } = capturing();
+    await startMicrophoneAnalysis(request);
+    requestGate.cancel();
+    await Promise.resolve();
+
+    expect(stop).toHaveBeenCalled();
+    expect(pipeline.stop).toHaveBeenCalledOnce();
+    expect(pipeline.finish).not.toHaveBeenCalled();
+    expect(AudioContextHarness.instances[0].close).toHaveBeenCalledOnce();
+    expect(state.setAudio.mock.calls).toEqual([[null]]);
+  });
+
+  it("discards the preview when the worker fails", async () => {
+    const { request, state } = capturing();
+    await startMicrophoneAnalysis(request);
+    const options = workerClient.prepareMicrophoneAnalysisPipeline.mock.calls[0][1];
+    options.onPreview({}, summary, queue);
+    expect(state.setAudio).toHaveBeenLastCalledWith({ frame: {}, summary, droppedFrames: 0 });
+    options.onError("out of memory");
+    expect(state.setAudio).toHaveBeenLastCalledWith(null);
+    expect(state.setStatus).toHaveBeenLastCalledWith("The analysis stopped because of an error. Try again.");
+    options.onPreview({}, summary, queue);
+    expect(state.setAudio).toHaveBeenLastCalledWith(null);
+  });
+
+  it("discards the preview when the analysis cannot finish", async () => {
+    const { request, state } = capturing(vi.fn(() => Promise.reject(new Error("timeout"))));
+    await startMicrophoneAnalysis(request);
+    request.onCapturing.mock.calls[0][0]();
+    await vi.waitFor(() => expect(state.setPhase).toHaveBeenLastCalledWith("idle"));
+    expect(state.setAudio).toHaveBeenLastCalledWith(null);
+  });
+
+  it.each([["no frame", null], ["only silence", { ...summary, soundingFrameCount: 0 }]])("says so when the capture held %s", async (_, captured) => {
+    const { request, state } = capturing(vi.fn(() => Promise.resolve({ summary: captured, queue })));
+    await startMicrophoneAnalysis(request);
+    request.onCapturing.mock.calls[0][0]();
+    await vi.waitFor(() => expect(state.setPhase).toHaveBeenLastCalledWith("idle"));
+    expect(state.setAudio).toHaveBeenLastCalledWith(null);
+    expect(state.setStatus).toHaveBeenLastCalledWith("No usable sound was captured. Check the input level and try again.");
+  });
+
+  it("ends the capture when the system interrupts the audio", async () => {
+    const { pipeline, request, state } = capturing();
+    await startMicrophoneAnalysis(request);
+    const context = AudioContextHarness.instances[0];
+    context.state = "interrupted";
+    context.onstatechange?.();
+    await vi.waitFor(() => expect(state.setPhase).toHaveBeenLastCalledWith("idle"));
+    expect(pipeline.finish).toHaveBeenCalledOnce();
+    expect(state.setStatus).toHaveBeenLastCalledWith(expect.stringContaining("stopped early"));
+    expect(context.onstatechange).toBeNull();
+  });
+
+  it("explains an insecure page before it sets anything up", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    vi.stubGlobal("navigator", {});
+    const { request, state } = startRequest(gateHarness().gate);
+    await startMicrophoneAnalysis(request);
+    expect(state.setStatus).toHaveBeenLastCalledWith("The microphone works only on a secure page (https). Use a file instead.");
+    expect(state.setPhase).toHaveBeenLastCalledWith("idle");
+    expect(AudioContextHarness.instances).toHaveLength(0);
+    expect(request.onCaptureStart).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["NotAllowedError", "Microphone access was refused. Allow it in the browser's site settings, or use a file."],
+    ["NotFoundError", "No microphone was found."],
+    ["NotReadableError", "The microphone could not be opened. Another program may be using it."],
+    ["TypeError", "The microphone could not be started."],
+  ])("explains %s", async (name, message) => {
+    const error = Object.assign(new Error("raw browser text"), { name });
+    expect(microphoneErrorMessage(error)).toBe(message);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => Promise.reject(error) } });
+    workerClient.prepareMicrophoneAnalysisPipeline.mockReturnValue({ connect: vi.fn(), stop: vi.fn() });
+    const { request, state } = startRequest(gateHarness().gate);
+    await startMicrophoneAnalysis(request);
+    expect(state.setStatus).toHaveBeenLastCalledWith(message);
+    expect(AudioContextHarness.instances[0].close).toHaveBeenCalledOnce();
   });
 });
 
@@ -266,41 +387,77 @@ describe("file analysis orchestration", () => {
     });
   });
 
-  function fileRequest(fileRef: { current: File | null }, state = stateHarness()) {
-    return {
-      request: {
-        analysisSettings: {},
-        fileRef,
-        frameSize: 2_048 as const,
-        gate: gateHarness().gate,
-        selectionDuration: 4,
-        selectionStart: 0,
-        state,
-      },
-      state,
-    };
+  const file = { type: "audio/wav", size: 1_024 } as File;
+  const decoded = { samples: new Float32Array(4_096), provenance: { source: "file", sampleRateHz: 44_100 } };
+
+  function fileRequest(chosen: File | null = file) {
+    const state = stateHarness();
+    return { request: { file: chosen, frameSize: 2_048 as const, gate: gateHarness().gate, selectionDuration: 4, selectionStart: 0, state }, state };
   }
 
-  it("keeps the selected file after a completed analysis so a changed factor can be re-analyzed", async () => {
-    fileInput.decodeAudioSelection.mockResolvedValue({
-      samples: new Float32Array(8),
-      provenance: { source: "file", sampleRateHz: 48_000 },
-    });
-    workerClient.analyzeSelectionInWorker.mockResolvedValue({ durationSeconds: 4, frameCount: 92 });
-    const file = { type: "audio/wav", size: 1_024 } as File;
-    const fileRef = { current: file };
-
-    const first = fileRequest(fileRef);
-    await analyzeFileSelection(first.request);
-    expect(first.state.onAnalysis).toHaveBeenLastCalledWith(expect.objectContaining({ headline: "Local audio observation" }));
-    expect(fileRef.current).toBe(file);
-
-    const second = fileRequest(fileRef);
-    await analyzeFileSelection(second.request);
-    expect(fileInput.decodeAudioSelection).toHaveBeenCalledTimes(2);
-    expect(second.state.setStatus).toHaveBeenLastCalledWith(expect.stringContaining("Local analysis complete"));
-    // Decoding at a fixed rate keeps file analysis independent of the output device.
+  it("gives each analysed part its own id and decodes independently of the output device", async () => {
+    fileInput.decodeAudioSelection.mockResolvedValue(decoded);
+    workerClient.analyzeSelectionInWorker.mockResolvedValue(summary);
+    const ids = [];
+    for (let run = 0; run < 2; run += 1) {
+      const { request, state } = fileRequest();
+      await analyzeFileSelection(request);
+      expect(state.setPhase.mock.calls.flat()).toEqual(["analysing", "idle"]);
+      expect(state.setStatus).toHaveBeenLastCalledWith("Done. 5.0 s analysed. The audio was not kept.");
+      ids.push(state.setAudio.mock.lastCall?.[0].segmentId);
+    }
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ids[1]).not.toBe(ids[0]);
     expect(AudioContextHarness.instances).toHaveLength(0);
     expect(offlineContexts).toEqual([[1, 1, 44_100], [1, 1, 44_100]]);
+  });
+
+  it("shows readable reasons and keeps no result when the analysis fails", async () => {
+    for (const [error, message] of [
+      [new AudioInputError("analysis-timeout", "The analysis took too long. Choose a shorter part."), "The analysis took too long. Choose a shorter part."],
+      [new Error("raw worker text"), "The analysis stopped because of an error. Try again."],
+    ] as const) {
+      fileInput.decodeAudioSelection.mockResolvedValue(decoded);
+      workerClient.analyzeSelectionInWorker.mockRejectedValue(error);
+      const { request, state } = fileRequest();
+      await analyzeFileSelection(request);
+      expect(state.setAudio).toHaveBeenLastCalledWith(null);
+      expect(state.setPhase).toHaveBeenLastCalledWith("idle");
+      expect(state.setStatus).toHaveBeenLastCalledWith(message);
+    }
+  });
+
+  it("asks for a file, and for another part when the chosen one is silent or too short", async () => {
+    const none = fileRequest(null);
+    await analyzeFileSelection(none.request);
+    expect(none.state.setStatus.mock.calls).toEqual([["Choose an audio file first."]]);
+
+    fileInput.decodeAudioSelection.mockResolvedValue(decoded);
+    workerClient.analyzeSelectionInWorker.mockResolvedValue({ ...summary, soundingFrameCount: 0 });
+    const silent = fileRequest();
+    await analyzeFileSelection(silent.request);
+    expect(silent.state.setStatus).toHaveBeenLastCalledWith("This part of the file is silent. Choose another part.");
+    expect(silent.state.setAudio).toHaveBeenLastCalledWith(null);
+
+    fileInput.decodeAudioSelection.mockResolvedValue({ ...decoded, samples: new Float32Array(100) });
+    const short = fileRequest();
+    await analyzeFileSelection(short.request);
+    expect(short.state.setStatus).toHaveBeenLastCalledWith(expect.stringContaining("too short"));
+  });
+
+  it("reads the length of a chosen file, and explains a file that cannot be used", async () => {
+    const read = async (chosen: File) => {
+      const state = stateHarness();
+      const seconds = await readFileLength({ file: chosen, gate: gateHarness().gate, state });
+      expect(state.setPhase.mock.calls.flat()).toEqual(["reading", "idle"]);
+      return { seconds, status: state.setStatus.mock.lastCall?.[0] };
+    };
+    fileInput.probeAudioDuration.mockResolvedValue(3);
+    expect(await read(file)).toEqual({ seconds: 3, status: "Choose the part to analyse." });
+    expect(await read({ type: "text/plain", size: 10 } as File)).toEqual({ seconds: null, status: expect.stringContaining("Choose an audio file") });
+    fileInput.probeAudioDuration.mockResolvedValue(91);
+    expect(await read(file)).toEqual({ seconds: null, status: expect.stringContaining("longer than 90 s") });
+    fileInput.probeAudioDuration.mockResolvedValue(Infinity);
+    expect(await read(file)).toEqual({ seconds: null, status: expect.stringContaining("length of this file") });
   });
 });

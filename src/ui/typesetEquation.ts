@@ -29,9 +29,12 @@ class Parser {
 
   sequence(inGroup: boolean): EquationPart[] {
     const parts: EquationPart[] = [];
+    let depth = 0;
     while (this.index < this.source.length) {
       const char = this.source[this.index];
-      if (inGroup && char === ")") return parts;
+      if (inGroup && char === ")" && depth === 0) return parts;
+      if (char === "(") depth += 1;
+      if (char === ")") depth -= 1;
       if (char === " ") { this.index += 1; parts.push({ kind: "sep", text: " " }); continue; }
       if (char === ";") { this.index += 1; parts.push({ kind: "sep", text: ";" }); continue; }
       if (this.source.startsWith("+/-", this.index)) { this.index += 3; parts.push({ kind: "rel", text: "±" }); continue; }

@@ -66,6 +66,8 @@ export function lesson<const DomainId extends CurriculumDomainId, const Id exten
 }
 
 export const commonClaims = ["math.identity", "model.deterministic", "literature.context", "recommendation.inquiry"];
+/** For lessons that rest on definitions alone and cite no study. */
+export const definitionClaims = ["math.identity", "model.deterministic", "recommendation.inquiry"];
 export const contextualClaims = ["model.deterministic", "literature.context", "heuristic.transparent", "recommendation.inquiry"];
 
 export function chordOptions(): readonly Readonly<{ value: string; label: string }>[] {
